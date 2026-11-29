@@ -332,3 +332,94 @@ test('newThreads: false leaves out every way to start a thread, and rename: fals
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('resize: true puts a grip under an open thread: dragged, keyed or given, it sets the height of its list', async (t) => {
+  if (!browser) return t.skip(skip);
+  const { p, ctx, errors } = await page();
+  assert.equal(await p.locator(`${team} .ct-th-grip`).count(), 0, 'no grip without the option');
+  await p.evaluate(async () => {
+    const { createThreads } = await import('/src/chat-thread.js');
+    const el = document.createElement('div');
+    el.id = 'sized';
+    document.body.prepend(el);
+    const at = new Date().toISOString();
+    const messages = Array.from({ length: 14 }, (_, i) => ({ id: `m${i}`, from: i % 2 ? 'other' : 'me', author: 'Session', text: `Message ${i + 1}`, at, state: 'read' }));
+    window.sizes = [];
+    window.sized = createThreads(el, {
+      mode: 'questions', resize: true,
+      threads: [{ id: 'q1', n: 1, title: 'Long one', at, tone: 'wait', open: true, messages }],
+      onResize: (id, h) => window.sizes.push([id, h]),
+    });
+    window.scrollTo(0, 0);
+  });
+  const grip = p.locator('#sized .ct-th-grip');
+  assert.equal(await grip.getAttribute('role'), 'separator');
+  const list = () => p.evaluate(() => {
+    const l = document.querySelector('#sized .ct-list');
+    const shown = [...l.querySelectorAll('.ct-msg')].filter((n) => n.offsetParent !== null).length;
+    return { h: l.offsetHeight, max: l.style.maxHeight, shown, atEnd: l.scrollHeight - l.scrollTop - l.clientHeight < 2, room: l.scrollHeight - l.clientHeight };
+  });
+  const sizes = () => p.evaluate(() => window.sizes);
+  const before = await list();
+  assert.equal(before.shown, 2, 'folded to the latest two');
+
+  // a press without a move changes nothing
+  let box = await grip.boundingBox();
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await p.mouse.down();
+  await p.mouse.up();
+  assert.deepEqual(await sizes(), []);
+  assert.equal((await list()).shown, 2);
+
+  // pulled down 150 px: the list grows by as much, the earlier messages come in above, the latest stays at the bottom
+  await p.mouse.down();
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 150, { steps: 6 });
+  await p.mouse.up();
+  const down = await list();
+  assert.ok(Math.abs(down.h - (before.h + 150)) <= 2, `grew by 150 (${before.h} -> ${down.h})`);
+  assert.equal(down.shown, 14, 'every message is in the list');
+  assert.ok(down.atEnd, 'the latest at the bottom');
+  assert.equal(await p.locator('#sized .ct-th-earlier').textContent(), 'Show only the latest');
+  assert.deepEqual(await sizes(), [['q1', down.h]]);
+  assert.equal(await p.evaluate(() => window.sized.get('q1').height), down.h, 'kept in the thread');
+
+  // pushed far up: no shorter than 80 px
+  box = await grip.boundingBox();
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(box.x + box.width / 2, 5, { steps: 6 });
+  await p.mouse.up();
+  assert.equal((await list()).h, 80);
+
+  // keys on the focused grip: Down 40 more, End all of it (no scrolling left), Home the shortest
+  await grip.focus();
+  await p.keyboard.press('ArrowDown');
+  assert.equal((await list()).h, 120);
+  await p.keyboard.press('End');
+  const all = await list();
+  assert.equal(all.room, 0, 'all of it, nothing to scroll');
+  assert.equal(await grip.getAttribute('aria-valuenow'), String(all.h));
+  await p.keyboard.press('Home');
+  assert.equal((await list()).h, 80);
+
+  // folding back to the latest leaves no gap: the height is a ceiling
+  await p.locator('#sized .ct-th-earlier').click();
+  const folded = await list();
+  assert.equal(folded.shown, 2);
+  assert.ok(folded.h <= 80);
+
+  // a double-click gives back the usual height
+  await grip.dblclick();
+  assert.equal((await list()).max, '');
+  assert.deepEqual((await sizes()).at(-1), ['q1', 0]);
+  assert.equal(await p.evaluate(() => window.sized.get('q1').height), 0);
+
+  // the app gives a height back (the one it kept from onResize), and it survives a redraw of the messages
+  await p.evaluate(() => {
+    window.sized.upsert({ id: 'q1', height: 200 });
+    window.sized.append('q1', { from: 'other', author: 'Session', text: 'One more', at: new Date().toISOString() });
+  });
+  assert.equal((await list()).max, '200px');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

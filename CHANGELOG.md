@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-29
+
+### Added
+
+- `createThreads({ resize: true })`: a grip under each open thread sets the height of its list. Pulled down, the list grows and its earlier messages come in above, the latest kept at the bottom; pushed up, it shrinks to 80 px at least; it never grows past its messages. It works with a mouse, a finger (the grip does not scroll the page) and the keys (↓ and ↑ by 40 px, 120 with Shift, Home and End), and a double-click gives back the usual height.
+- A thread's `height` (px; 0 or none for the usual `--ct-th-list-height`) is a ceiling on its list, so folding back to the latest messages leaves no gap. `onResize(id, height)` reports each change; an app that keeps it gives it back in `threads` or `upsert`. New strings: `resize`, `resizeHint`.
+
 ## [0.11.0] - 2026-11-26
 
 ### Added
@@ -188,7 +195,9 @@ First release, extracted from six apps that each drew their own conversation: tw
 - `memoryStore`, `localStore`, `restStore`, the SQLite store and the HTTP handler for Node.
 - `dist/` builds for a script tag (`window.ChatThread`) and for import (`chat-thread.mjs`). CSP-safe markup.
 
-[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/rbritta/chat-thread/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/rbritta/chat-thread/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/rbritta/chat-thread/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/rbritta/chat-thread/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/rbritta/chat-thread/compare/v0.7.0...v0.8.0

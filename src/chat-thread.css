@@ -795,6 +795,15 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
 .ct-th-branch:disabled { opacity: .35; transform: scale(.92); cursor: default; }
 .ct-th-branch svg { width: 18px; height: 18px; }
 
+/* resize: true: the grip under an open thread. Pulled down, its list shows more; pushed up, less. */
+.ct-threads--resize .ct-th-body { padding-bottom: 0; }
+.ct-th-grip { display: flex; align-items: center; justify-content: center; height: 14px; margin-top: 2px; border-radius: 0 0 9px 9px; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ct-th-grip::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--ct-th-muted); opacity: .6; transition: opacity .15s, width .15s; }
+.ct-th-grip:hover::before, .ct-th-grip--on::before { opacity: 1; width: 48px; }
+.ct-th-grip--on::before { background: var(--ct-th-focus); }
+.ct-th-grip:focus-visible { outline: 2px solid var(--ct-th-focus); outline-offset: -2px; }
+@media (pointer: coarse) { .ct-th-grip { height: 24px; } }
+
 /* conversation header: avatars, a check once resolved, the state as a dot */
 .ct-th-av { display: flex; }
 .ct-th-av b { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--ct-th-card); color: #ffffff; font-size: 12px; font-weight: 700; }
@@ -840,6 +849,7 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
   .ct-th-chev { transition: none; }
   .ct-th-branch { transition: opacity .15s; }
   .ct-th-branch:disabled { transform: none; }
+  .ct-th-grip::before { transition: none; }
 }
 
 .ct-threads--light,

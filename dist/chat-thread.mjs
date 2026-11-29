@@ -1,4 +1,4 @@
-/*! chat-thread v0.11.0 | MIT | https://github.com/rbritta/chat-thread */
+/*! chat-thread v0.12.0 | MIT | https://github.com/rbritta/chat-thread */
 /**
  * Pure helpers for chat-thread: text formats, times and the HTML of a thread as a string.
  * No DOM and no I/O, so a server renders the exact markup the browser does, and every
@@ -2113,6 +2113,8 @@ function localStore(name = 'chat-thread', storage = globalThis.localStorage) {
  * Ctrl+Shift+Enter opens a new thread with the text, derived from that one. With no thread
  * open, a box at the bottom starts a new thread. `newThreads: false` leaves all three out, for
  * an app that shows threads the person cannot start (one question in a side panel, a history).
+ * `resize: true` puts a grip under each open thread: pulling it down shows more of that
+ * conversation (the earlier messages come in above), pushing it up less.
  *
  * Two headers ship: `conversation` (the default: avatars, title, who and when, for people
  * talking to people, with or without an AI in between) and `questions` (a numbered badge
@@ -2141,6 +2143,8 @@ const THREAD_STRINGS = Object.freeze({
   earlier: 'Show {count} earlier messages',
   earlierOne: 'Show 1 earlier message',
   latestOnly: 'Show only the latest',
+  resize: 'Height of the thread',
+  resizeHint: 'Drag to see more or less of the thread; double-click for its usual height',
   newThread: 'Write to start a new thread',
   branch: 'Start another thread with this text',
   from: 'from {title}',
@@ -2213,6 +2217,13 @@ const THREAD_HEADERS = Object.freeze({ conversation: conversationHeader, questio
 
 const THEMES = ['dark', 'light', 'auto'];
 const near = (list) => !list || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+/** The shortest a list gets from the grip (or all of it, when it is shorter). */
+const MIN_LIST = 80;
+/** The list's height someone chose with the grip, in px, or 0 for the usual one (`--ct-th-list-height`). */
+const heightOf = (t) => {
+  const h = Math.round(Number(t?.height));
+  return h > 0 ? h : 0;
+};
 
 /**
  * Draws the threads in `el` and returns their controller. Options: `threads`, `mode`
@@ -2220,16 +2231,18 @@ const near = (list) => !list || list.scrollHeight - list.scrollTop - list.client
  * thread's createChat: author, locale, timeZone, strings...), `showResolved`, `latest` (how many
  * of the last messages a thread shows before "Show N earlier"; 2, 0 shows all), `newThreads`
  * (false: no Branch button, no Ctrl+Shift+Enter, no box at the bottom), `rename` (false: no
- * pencil), and the callbacks `onSend(id, text, info)`, `onNewThread(text, parentId)` (returns the
- * new thread, or a promise of it), `onResolve(id)`, `onReopen(id)`, `onRename(id, title)`,
- * `onError(err)`.
+ * pencil), `resize` (true: a grip under each open thread sets the height of its list, kept in the
+ * thread's `height`), and the callbacks `onSend(id, text, info)`, `onNewThread(text, parentId)`
+ * (returns the new thread, or a promise of it), `onResolve(id)`, `onReopen(id)`,
+ * `onRename(id, title)`, `onResize(id, height)` (0: the usual height again), `onError(err)`.
  */
 function createThreads(el, options = {}) {
   if (!el) throw new Error('createThreads: no element');
-  const o = { mode: 'conversation', theme: options.chat?.theme || 'dark', showResolved: false, latest: 2, newThreads: true, rename: true, ...options };
-  // what the person may do besides talking: start threads (Branch, Ctrl+Shift+Enter, the bottom box) and rename them
+  const o = { mode: 'conversation', theme: options.chat?.theme || 'dark', showResolved: false, latest: 2, newThreads: true, rename: true, resize: false, ...options };
+  // what the person may do besides talking: start threads (Branch, Ctrl+Shift+Enter, the bottom box), rename them, size them
   const canStart = o.newThreads !== false;
   const canRename = o.rename !== false;
+  const canResize = o.resize === true;
   const s = { ...THREAD_STRINGS, ...o.strings };
   const chatOpts = { autoScroll: false, ...o.chat, theme: o.theme };
   const report = o.onError || ((err) => console.error('[chat-thread]', err));
@@ -2240,6 +2253,7 @@ function createThreads(el, options = {}) {
   let destroyed = false;
 
   el.classList.add('ct-threads', `ct-threads--${THEMES.includes(o.theme) ? o.theme : 'dark'}`);
+  el.classList.toggle('ct-threads--resize', canResize);
   el.classList.toggle('ct-threads--hide-resolved', !o.showResolved);
   el.innerHTML = '<button type="button" class="ct-th-more" hidden></button><div class="ct-th-list"></div><div class="ct-th-new" hidden></div>';
   const more = el.querySelector('.ct-th-more');
@@ -2304,8 +2318,62 @@ function createThreads(el, options = {}) {
     x.activity.hidden = !(busy && t.activity);
     if (canStart) branchButton(x.el, () => x.t);
     fold(x);
+    sizeList(x);
     count();
   }
+
+  /* ---- the height of a thread's list: the grip under it (resize: true), or `height` from the app ---- */
+  function sizeList(x) {
+    const l = x.el.querySelector('.ct-list');
+    const want = heightOf(x.t) ? `${heightOf(x.t)}px` : '';
+    // over the stylesheet's max-height: shorter content still shrinks the list, so folding back leaves no gap
+    if (l && l.style.maxHeight !== want) l.style.maxHeight = want;
+  }
+
+  /** Sizes the list of `x` from its height now; growing it shows the earlier messages above, the latest kept at the bottom. */
+  function resizer(x) {
+    const l = x.el.querySelector('.ct-list');
+    if (!l) return null;
+    const from = l.offsetHeight;
+    let max = from;
+    let stick = true;
+    let ready = false;
+    const begin = () => {
+      ready = true;
+      stick = near(l);
+      l.style.maxHeight = `${from}px`;   // holds the list still while the earlier messages come in
+      if (!x.all) {
+        x.roll?.cancel();
+        x.all = true;
+        fold(x);
+      }
+      if (stick) l.scrollTop = l.scrollHeight;
+      max = Math.max(from, l.scrollHeight + l.offsetHeight - l.clientHeight);
+    };
+    return {
+      from,
+      to(h) {
+        if (!ready) begin();
+        const v = Math.round(Math.min(max, Math.max(Math.min(MIN_LIST, max), h)));
+        x.t.height = v;
+        l.style.maxHeight = `${v}px`;
+        if (stick) l.scrollTop = l.scrollHeight;
+        return v;
+      },
+    };
+  }
+
+  function sized(x, grip) {
+    const h = heightOf(x.t);
+    if (h) grip.setAttribute('aria-valuenow', String(h));
+    else grip.removeAttribute('aria-valuenow');
+    try { o.onResize?.(x.t.id, h); } catch (err) { report(err); }
+  }
+
+  const itemOf = (node) => {
+    const th = node?.closest('.ct-th');
+    return th ? [...items.values()].find((y) => y.el === th) || null : null;
+  };
 
   /** "Show N earlier" / "Show only the latest", with a light motion: the list unrolls upward with the latest kept at
    *  the bottom and the earlier ones rising in, or rolls back with them fading out. */
@@ -2500,6 +2568,16 @@ function createThreads(el, options = {}) {
     x.activity.className = 'ct-th-activity';
     x.activity.hidden = true;
     x.chat.composer?.before(x.activity);
+    if (canResize) {
+      const grip = document.createElement('div');
+      grip.className = 'ct-th-grip';
+      grip.tabIndex = 0;
+      grip.setAttribute('role', 'separator');
+      grip.setAttribute('aria-orientation', 'horizontal');
+      grip.setAttribute('aria-label', s.resize);
+      grip.title = s.resizeHint;
+      body.append(grip);
+    }
     items.set(t.id, x);
     place(x);
     draw(x);
@@ -2547,8 +2625,60 @@ function createThreads(el, options = {}) {
     if (x.open) bottom(x);
   });
   el.addEventListener('mousedown', (ev) => {
-    if (ev.target.closest('.ct-th-branch')) ev.preventDefault();
+    // the grip takes no focus from a press: focus would make its thread the active one, and the box showing up there moves the grip
+    if (ev.target.closest('.ct-th-branch, .ct-th-grip')) ev.preventDefault();
   });
+  if (canResize) {
+    el.addEventListener('pointerdown', (ev) => {
+      const grip = ev.target.closest?.('.ct-th-grip');
+      if (!grip || ev.button !== 0) return;
+      const x = itemOf(grip);
+      const r = x && resizer(x);
+      if (!r) return;
+      ev.preventDefault();
+      const y0 = ev.clientY;
+      let moved = false;
+      try { grip.setPointerCapture(ev.pointerId); } catch { /* a pointer already gone */ }
+      grip.classList.add('ct-th-grip--on');
+      const move = (e) => {
+        if (e.pointerId !== ev.pointerId) return;
+        const dy = e.clientY - y0;
+        if (!moved && Math.abs(dy) < 3) return;   // a press is not a drag
+        moved = true;
+        r.to(r.from + dy);
+      };
+      const end = (e) => {
+        if (e.pointerId !== ev.pointerId) return;
+        for (const [type, fn] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) grip.removeEventListener(type, fn);
+        grip.classList.remove('ct-th-grip--on');
+        if (moved) sized(x, grip);
+      };
+      for (const [type, fn] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) grip.addEventListener(type, fn);
+    });
+    // a double-click on the grip: the usual height again
+    el.addEventListener('dblclick', (ev) => {
+      const grip = ev.target.closest?.('.ct-th-grip');
+      const x = grip && itemOf(grip);
+      if (!x || !heightOf(x.t)) return;
+      const atEnd = near(x.el.querySelector('.ct-list'));
+      x.t.height = 0;
+      sizeList(x);
+      if (atEnd) bottom(x);
+      sized(x, grip);
+    });
+    // on the focused grip: Down and Up by 40 px (120 with Shift), Home the shortest, End all of it
+    el.addEventListener('keydown', (ev) => {
+      const grip = ev.target.classList?.contains('ct-th-grip') ? ev.target : null;
+      const x = grip && itemOf(grip);
+      const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[ev.key];
+      if (!x || step === undefined || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const r = resizer(x);
+      if (!r) return;
+      ev.preventDefault();
+      r.to(Number.isFinite(step) ? r.from + step * (ev.shiftKey ? 120 : 40) : step);
+      sized(x, grip);
+    });
+  }
   el.addEventListener('input', (ev) => {
     if (!ev.target.classList?.contains('ct-input')) return;
     const b = ev.target.closest('.ct-composer')?.querySelector('.ct-th-branch');
@@ -2678,7 +2808,7 @@ function createThreads(el, options = {}) {
       if (freshChat) freshChat.destroy();
       items.clear();
       el.innerHTML = '';
-      el.classList.remove('ct-threads', 'ct-threads--hide-resolved', ...THEMES.map((t) => `ct-threads--${t}`));
+      el.classList.remove('ct-threads', 'ct-threads--hide-resolved', 'ct-threads--resize', ...THEMES.map((t) => `ct-threads--${t}`));
     },
   };
   return api;
