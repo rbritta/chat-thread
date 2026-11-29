@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-11-29
+
+### Fixed
+
+- A thread with a `height` (given in `threads` or `upsert`, as an app does after a reload) shows its whole conversation in it, the latest at the bottom, instead of only the latest messages in a list that height could not fill.
+
 ## [0.12.0] - 2026-11-29
 
 ### Added
@@ -195,7 +201,8 @@ First release, extracted from six apps that each drew their own conversation: tw
 - `memoryStore`, `localStore`, `restStore`, the SQLite store and the HTTP handler for Node.
 - `dist/` builds for a script tag (`window.ChatThread`) and for import (`chat-thread.mjs`). CSP-safe markup.
 
-[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/rbritta/chat-thread/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/rbritta/chat-thread/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/rbritta/chat-thread/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/rbritta/chat-thread/compare/v0.9.0...v0.10.0

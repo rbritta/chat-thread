@@ -452,6 +452,7 @@ export function createThreads(el, options = {}) {
       toggle: node.querySelector('.ct-th-toggle'),
       acts: node.querySelector('.ct-th-acts'),
       open: !!open,
+      all: heightOf(t) > 0,   // a height someone chose shows the whole conversation in it, not only the latest
       typing: false,
       resolved: t.status === 'resolved',
     };
@@ -650,7 +651,10 @@ export function createThreads(el, options = {}) {
         if (atEnd) bottom(x);
       }
       if ('at' in rest) place(x);
+      const unfold = heightOf(rest) > 0 && !x.all;
+      if (unfold) x.all = true;
       draw(x);
+      if (unfold && x.open) bottom(x);
     },
     remove(id) {
       const x = items.get(id);

@@ -414,12 +414,30 @@ test('resize: true puts a grip under an open thread: dragged, keyed or given, it
   assert.deepEqual((await sizes()).at(-1), ['q1', 0]);
   assert.equal(await p.evaluate(() => window.sized.get('q1').height), 0);
 
-  // the app gives a height back (the one it kept from onResize), and it survives a redraw of the messages
+  // the app gives a height back (the one it kept from onResize): the whole conversation in it, through a redraw of the messages
   await p.evaluate(() => {
     window.sized.upsert({ id: 'q1', height: 200 });
     window.sized.append('q1', { from: 'other', author: 'Session', text: 'One more', at: new Date().toISOString() });
   });
-  assert.equal((await list()).max, '200px');
+  const given = await list();
+  assert.equal(given.max, '200px');
+  assert.equal(given.shown, 15, 'unfolded');
+  assert.ok(given.atEnd, 'the latest at the bottom');
+  // and a thread that starts with a height starts unfolded
+  const fresh = await p.evaluate(async () => {
+    const { createThreads } = await import('/src/chat-thread.js');
+    const el = document.createElement('div');
+    document.body.prepend(el);
+    const at = new Date().toISOString();
+    const messages = Array.from({ length: 9 }, (_, i) => ({ id: `n${i}`, from: 'other', author: 'Session', text: `Note ${i + 1}`, at }));
+    const box = createThreads(el, { mode: 'questions', resize: true, threads: [{ id: 'q9', n: 9, at, tone: 'wait', open: true, height: 150, messages }] });
+    const l = el.querySelector('.ct-list');
+    const out = { max: l.style.maxHeight, shown: [...l.querySelectorAll('.ct-msg')].filter((n) => n.offsetParent !== null).length };
+    box.destroy();
+    el.remove();
+    return out;
+  });
+  assert.deepEqual(fresh, { max: '150px', shown: 9 });
   assert.deepEqual(errors, []);
   await ctx.close();
 });

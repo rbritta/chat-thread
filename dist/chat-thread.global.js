@@ -1,4 +1,4 @@
-/*! chat-thread v0.12.0 | MIT | https://github.com/rbritta/chat-thread */
+/*! chat-thread v0.12.1 | MIT | https://github.com/rbritta/chat-thread */
 (function (global) {
 'use strict';
 /**
@@ -2549,6 +2549,7 @@ function createThreads(el, options = {}) {
       toggle: node.querySelector('.ct-th-toggle'),
       acts: node.querySelector('.ct-th-acts'),
       open: !!open,
+      all: heightOf(t) > 0,   // a height someone chose shows the whole conversation in it, not only the latest
       typing: false,
       resolved: t.status === 'resolved',
     };
@@ -2747,7 +2748,10 @@ function createThreads(el, options = {}) {
         if (atEnd) bottom(x);
       }
       if ('at' in rest) place(x);
+      const unfold = heightOf(rest) > 0 && !x.all;
+      if (unfold) x.all = true;
       draw(x);
+      if (unfold && x.open) bottom(x);
     },
     remove(id) {
       const x = items.get(id);
