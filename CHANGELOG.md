@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Changed
+
+- CI and releases run on `actions/checkout` 7 and `actions/setup-node` 7; the live demo deploys with `configure-pages` 6, `upload-pages-artifact` 5 and `deploy-pages` 5.
+
 ## [0.12.1] - 2026-11-29
 
 ### Fixed
