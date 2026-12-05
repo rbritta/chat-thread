@@ -7,7 +7,7 @@
  *   res.end(renderThread(messages, { author: 'Assistant', timeZone: 'America/Sao_Paulo' }));
  */
 
-export const LIMITS = Object.freeze({ text: 20000, author: 80, title: 200, tag: 120, url: 2048, id: 120, chip: 400, chips: 12, toggles: 8 });
+export const LIMITS = Object.freeze({ text: 20000, author: 80, title: 200, tag: 120, url: 2048, id: 120, chip: 400, chips: 12, toggles: 8, fileName: 255, fileTypes: 40 });
 /** My messages: a clock while `pending` or `queued`, ticks for `sent`, `delivered` and `read`; `failed` when sending threw. */
 export const STATES = Object.freeze(['pending', 'queued', 'sent', 'delivered', 'read', 'failed']);
 export const FORMATS = Object.freeze(['markdown', 'whatsapp', 'plain']);
@@ -48,6 +48,10 @@ export const DEFAULT_STRINGS = Object.freeze({
   image: 'Image',
   chooseAnother: 'Choose another',
   enlarge: 'Enlarge photo',
+  file: 'File',
+  removeFile: 'Remove the file',
+  fileRefused: '{name} cannot be sent',
+  fileTooBig: '{name} is over {max}',
   pinned: 'Pinned',
   final: 'Final',
   pinnedHint: 'Rewritten in place as things are decided',
@@ -60,9 +64,10 @@ export const DEFAULT_STRINGS = Object.freeze({
 /**
  * What the + left of the box can offer: `camera` takes a photo, `image` picks a picture from the
  * files (a phone's gallery). Either one also lets a picture pasted into the box in. Each goes to
- * the same preview, with a caption, and is sent as a photo.
+ * the same preview, with a caption, and is sent as a photo. `file` picks any file (a PDF, a
+ * spreadsheet): it waits on a card above the box and goes with the next message.
  */
-export const ATTACH = Object.freeze(['camera', 'image']);
+export const ATTACH = Object.freeze(['camera', 'image', 'file']);
 
 export const DEFAULTS = Object.freeze({
   mode: 'chat',
@@ -81,6 +86,8 @@ export const DEFAULTS = Object.freeze({
   chips: Object.freeze([]),
   toggles: Object.freeze([]),
   attach: Object.freeze([]),
+  fileTypes: Object.freeze([]),
+  fileMax: 25 * 1024 * 1024,
   locale: undefined,
   timeZone: undefined,
   hour12: undefined,
@@ -120,6 +127,8 @@ export function resolveOptions(options = {}) {
   o.chips = normalizeChips(o.chips);
   o.toggles = normalizeToggles(o.toggles);
   o.attach = normalizeAttach(o.attach);
+  o.fileTypes = normalizeFileTypes(o.fileTypes);
+  o.fileMax = Number.isFinite(Number(o.fileMax)) && Number(o.fileMax) >= 0 ? Math.floor(Number(o.fileMax)) : DEFAULTS.fileMax;
   if (!STATES.includes(o.sendState)) o.sendState = null;
   if (typeof o.hour12 !== 'boolean') o.hour12 = undefined;
   o.now = typeof given.now === 'function' ? given.now : () => new Date();
@@ -581,6 +590,7 @@ export function normalizeMessage(input) {
     format: FORMATS.includes(m.format) ? m.format : null,
     meta: m.meta && typeof m.meta === 'object' && !Array.isArray(m.meta) ? m.meta : null,
     image: normalizeImage(m.image),
+    file: normalizeFile(m.file),
     pinned: m.pinned === true,
     original: typeof m.original === 'string' && m.original ? clip(m.original, LIMITS.text) : null,
   };
@@ -634,6 +644,87 @@ function normalizeImage(value) {
   return image;
 }
 
+/** The last segment of a URL's path, decoded: the name of the file it points to. */
+function lastSegment(url) {
+  const segment = url.replace(/[?#].*$/, '').split('/').filter(Boolean).pop() || '';
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/**
+ * A file in the bubble: a URL, or `{ name, url?, size?, type? }`. Only http(s) and relative URLs,
+ * like links; with no name, the URL's last segment is the name. A file with no name and no URL
+ * is no file. `size` is in bytes.
+ */
+export function normalizeFile(value) {
+  const v = typeof value === 'string' ? { url: value } : value && typeof value === 'object' ? value : null;
+  if (!v) return null;
+  const url = safeUrl(v.url);
+  const plain = (s) => clip(String(s).replace(/[\u0000-\u001f\u007f]/g, ''), LIMITS.fileName).trim();
+  const name = (typeof v.name === 'string' ? plain(v.name) : '') || (url ? plain(lastSegment(url)) : '');
+  if (!name) return null;
+  const file = { name };
+  if (url) file.url = url;
+  if (Number.isSafeInteger(v.size) && v.size >= 0) file.size = v.size;
+  if (typeof v.type === 'string' && /^[a-z][\w.+-]{0,59}\/[a-z0-9][\w.+-]{0,79}$/i.test(v.type)) file.type = v.type.toLowerCase();
+  return file;
+}
+
+/**
+ * The files the + menu's File takes: extensions (`.pdf`) and types (`application/pdf`, `text/*`),
+ * in lower case, each once. Empty takes any file.
+ */
+export function normalizeFileTypes(list) {
+  if (!Array.isArray(list)) return [];
+  const ok = (t) => /^\.[a-z0-9][\w.+-]{0,19}$/.test(t) || /^[a-z][\w.+-]{0,59}\/(?:\*|[a-z0-9][\w.+-]{0,79})$/.test(t);
+  return [...new Set(list.filter((t) => typeof t === 'string').map((t) => t.trim().toLowerCase()).filter(ok))].slice(0, LIMITS.fileTypes);
+}
+
+/** Whether `fileTypes` takes a file with this name and type (an empty list takes any). */
+export function acceptsFile({ name = '', type = '' } = {}, fileTypes = []) {
+  const list = normalizeFileTypes(fileTypes);
+  if (!list.length) return true;
+  const lower = String(name).toLowerCase();
+  const mime = String(type).toLowerCase();
+  return list.some((t) => (t.startsWith('.') ? lower.endsWith(t) : t.endsWith('/*') ? mime.startsWith(t.slice(0, -1)) : mime === t));
+}
+
+/** A size in bytes the way a person reads it: `512 B`, `240 KB`, `1.2 MB` (the number in the thread's locale). */
+export function formatSize(bytes, { locale } = {}) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit === 0 || value >= 10 ? 0 : 1;
+  let number;
+  try {
+    number = new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value);
+  } catch {
+    number = new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
+  }
+  return `${number} ${units[unit]}`;
+}
+
+const SHEETS = ['xlsx', 'xls', 'xlsm', 'ods', 'csv', 'tsv', 'numbers'];
+const DOCS = ['doc', 'docx', 'odt', 'rtf', 'txt', 'md', 'pages'];
+/** What a file is, for its icon: `pdf`, `sheet` (a spreadsheet or a CSV), `doc` (a text document) or `other`. */
+export function fileKind({ name = '', type = '' } = {}) {
+  const ext = (String(name).match(/\.([a-z0-9]{1,10})$/i)?.[1] || '').toLowerCase();
+  const mime = String(type).toLowerCase();
+  if (ext === 'pdf' || mime === 'application/pdf') return 'pdf';
+  if (SHEETS.includes(ext) || /spreadsheet|excel|text\/csv/.test(mime)) return 'sheet';
+  if (DOCS.includes(ext) || /wordprocessing|msword|opendocument\.text|^text\/plain/.test(mime)) return 'doc';
+  return 'other';
+}
+
 /** Suggestion chips: strings or `{ label, text?, fill? }`. `fill` puts the text in the box instead of sending it. */
 export function normalizeChips(list) {
   if (!Array.isArray(list)) return [];
@@ -678,7 +769,16 @@ const icon = (cls, label, inner) => `<svg class="ct-tick${cls}" viewBox="0 0 24 
 const PLUS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 const CAMERA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l-1.8 2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>';
 const IMAGE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v10.6l3.8-3.8a1 1 0 0 1 1.4 0L13 14.6l1.8-1.8a1 1 0 0 1 1.4 0L19 15.6V5H5zm10.5 1.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>';
-const ATTACH_ICONS = { camera: CAMERA_ICON, image: IMAGE_ICON };
+const CLIP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 6.5v10.1a4.5 4.5 0 0 1-9 0V5.8a3 3 0 0 1 6 0v9.8a1.5 1.5 0 0 1-3 0V6.5H9v9.1a3 3 0 0 0 6 0V5.8a4.5 4.5 0 0 0-9 0v10.8a6 6 0 0 0 12 0V6.5h-1.5z"/></svg>';
+const ATTACH_ICONS = { camera: CAMERA_ICON, image: IMAGE_ICON, file: CLIP_ICON };
+// a sheet of paper with its corner folded, and a mark for what it holds
+const PAPER = 'M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5L13 3.5z';
+const FILE_ICONS = {
+  pdf: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/><path class="ct-filecard-mark" d="M7 12.5h10v1.6H7zm0 3.2h10v1.6H7zm0 3.2h6v1.6H7z"/></svg>`,
+  sheet: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/><path class="ct-filecard-mark" d="M7 12h10v8H7v-8zm1.4 1.4v1.9h3v-1.9h-3zm4.2 0v1.9h3v-1.9h-3zm-4.2 3.3v1.9h3v-1.9h-3zm4.2 0v1.9h3v-1.9h-3z"/></svg>`,
+  doc: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/><path class="ct-filecard-mark" d="M7 12.5h10v1.4H7zm0 2.9h10v1.4H7zm0 2.9h7v1.4H7z"/></svg>`,
+  other: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/></svg>`,
+};
 /** The pictures `image` and a paste take: never SVG (it can carry script) and nothing a canvas cannot draw. */
 export const PICTURE_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']);
 const SEND_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20.5l18-8.5L3 3.5v6.6l12 1.9-12 1.9z"/></svg>';
@@ -690,6 +790,31 @@ function ticks(state, strings) {
   if (state === 'sent') return icon('', strings.sent, '<path d="M5 13l4 4 10-11"/>');
   if (state === 'delivered') return icon('', strings.delivered, `<path d="${TICK_PATH}"/>`);
   return icon(' ct-tick--read', strings.read, `<path d="${TICK_PATH}"/>`);
+}
+
+/**
+ * A file's card: its icon, its name and a line with the extension and the size. With a `url`
+ * it is a link that opens the file in a new tab; with none (a file still on its way) it is not.
+ */
+export function renderFileCard(input, options) {
+  const o = resolveOptions(options);
+  const file = normalizeFile(input);
+  if (!file) return '';
+  const kind = fileKind(file);
+  const ext = (file.name.match(/\.([a-z0-9]{1,10})$/i)?.[1] || '').toUpperCase();
+  const details = [ext, file.size !== undefined ? formatSize(file.size, o) : ''].filter(Boolean).join(' · ');
+  const inner = `<span class="ct-filecard-icon ct-filecard-icon--${kind}">${FILE_ICONS[kind]}</span><span class="ct-filecard-text"><span class="ct-filecard-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>${details ? `<span class="ct-filecard-meta">${escapeHtml(details)}</span>` : ''}</span>`;
+  return file.url
+    ? `<a class="ct-filecard ct-filecard--${kind}" href="${escapeHtml(file.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+    : `<span class="ct-filecard ct-filecard--${kind}">${inner}</span>`;
+}
+
+/** The file waiting above the box for the next message: its card and a button that takes it away. */
+export function renderAttached(file, options) {
+  const o = resolveOptions(options);
+  const card = renderFileCard(file ? { name: file.name, size: file.size, type: file.type } : null, o);
+  if (!card) return '';
+  return `<div class="ct-attached">${card}<button type="button" class="ct-attached-remove" aria-label="${escapeHtml(o.strings.removeFile)}" title="${escapeHtml(o.strings.removeFile)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>`;
 }
 
 const intoLast = (html, extra) => (html.endsWith('</p>') ? `${html.slice(0, -4)}${extra}</p>` : null);
@@ -721,6 +846,7 @@ export function renderMessage(input, options) {
   const image = m.image
     ? `<button type="button" class="ct-img" aria-label="${escapeHtml(s.enlarge)}" title="${escapeHtml(s.enlarge)}"><img src="${escapeHtml(m.image.src)}" alt="${escapeHtml(m.image.alt)}"${thumbSize(m.image)} loading="lazy" decoding="async"></button>`
     : '';
+  const file = m.file ? renderFileCard(m.file, o) : '';
   const tag = m.tag || (m.state === 'queued' ? s.queued : '');
   if (tag) body = intoFirst(body, `<span class="ct-tag">${escapeHtml(tag)}</span>`);
 
@@ -734,12 +860,15 @@ export function renderMessage(input, options) {
     inner = `<div class="ct-body ct-body--clamped">${body}</div><button type="button" class="ct-more" aria-expanded="false">${escapeHtml(s.more)}</button>${meta}`;
   } else {
     const joined = note ? null : intoLast(body, meta);
-    inner = joined === null ? `<div class="ct-body">${body}</div>${meta}` : `<div class="ct-body">${joined}</div>`;
+    // a file sent with no words: its card, then the time below it
+    const text = body || !file ? `<div class="ct-body">${body}</div>` : '';
+    inner = joined === null ? `${text}${meta}` : `<div class="ct-body">${joined}</div>`;
   }
   const id = m.id !== null ? ` data-id="${escapeHtml(String(m.id))}"` : '';
   const day = m.at ? ` data-day="${dayKey(m.at, o)}"` : '';
   if (image) classes.push('ct-msg--image');
-  return `<div class="${classes.join(' ')}"${id}${day}>${author}${title}${image}${inner}</div>`;
+  if (file) classes.push('ct-msg--file');
+  return `<div class="${classes.join(' ')}"${id}${day}>${author}${title}${image}${file}${inner}</div>`;
 }
 
 const PIN_VIEWS = ['current', 'original', 'source'];
@@ -850,12 +979,13 @@ export function renderComposer(options) {
     ? `<div class="ct-toggles">${o.toggles.map((t) => `<label><input type="checkbox" name="${escapeHtml(t.name)}"${t.checked ? ' checked' : ''}> ${escapeHtml(t.label)}</label>`).join('')}</div>`
     : '';
   // the + and its menu; the camera's file input is a phone's own camera (and the way in with no
-  // camera API), the image's is the file picker (a phone's gallery)
+  // camera API), the image's is the file picker (a phone's gallery), the file's takes `fileTypes`
   const attach = o.attach.length
     ? `<button type="button" class="ct-attach" aria-haspopup="menu" aria-expanded="false" aria-label="${escapeHtml(s.attach)}" title="${escapeHtml(s.attach)}">${PLUS_ICON}</button><div class="ct-menu" role="menu" hidden>${o.attach
       .map((a) => `<button type="button" class="ct-menu-item" role="menuitem" data-attach="${a}"><span class="ct-menu-icon ct-menu-icon--${a}">${ATTACH_ICONS[a]}</span>${escapeHtml(s[a])}</button>`).join('')}</div>${o.attach.includes('camera')
       ? '<input type="file" class="ct-file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true" hidden>' : ''}${o.attach.includes('image')
-      ? `<input type="file" class="ct-pick" accept="${PICTURE_TYPES.join(',')}" tabindex="-1" aria-hidden="true" hidden>` : ''}`
+      ? `<input type="file" class="ct-pick" accept="${PICTURE_TYPES.join(',')}" tabindex="-1" aria-hidden="true" hidden>` : ''}${o.attach.includes('file')
+      ? `<input type="file" class="ct-pickfile"${o.fileTypes.length ? ` accept="${escapeHtml(o.fileTypes.join(','))}"` : ''} tabindex="-1" aria-hidden="true" hidden>` : ''}`
     : '';
   // enterkeyhint: a phone's keyboard labels its Enter key "send" when Enter sends
   return `<div class="ct-composer">${chips}<div class="ct-row">${attach}<div class="ct-field"><textarea class="ct-input" rows="1" maxlength="${LIMITS.text}" enterkeyhint="${o.enterSends ? 'send' : 'enter'}" placeholder="${escapeHtml(s.placeholder)}" aria-label="${escapeHtml(s.placeholder)}"></textarea></div><button type="button" class="ct-send" disabled aria-label="${escapeHtml(s.send)}" title="${escapeHtml(s.send)}">${SEND_ICON}</button></div>${toggles}</div>`;
@@ -876,6 +1006,8 @@ function carriedOptions(o) {
   if (o.chips.length) out.chips = o.chips;
   if (o.toggles.length) out.toggles = o.toggles;
   if (o.attach.length) out.attach = o.attach;
+  if (o.fileTypes.length) out.fileTypes = o.fileTypes;
+  if (o.fileMax !== DEFAULTS.fileMax) out.fileMax = o.fileMax;
   const strings = Object.fromEntries(Object.entries(o.strings).filter(([k, v]) => v !== DEFAULT_STRINGS[k]));
   if (Object.keys(strings).length) out.strings = strings;
   return Object.keys(out).length ? JSON.stringify(out) : '';

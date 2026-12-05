@@ -8,7 +8,7 @@ Ideas that are not built yet, roughly in order. Open an issue before starting a 
 - [ ] Older messages on scroll up (`load({ before })` is already in the server store).
 - [x] A photo inside the bubble (`image`, 0.7.0) and the camera behind the + (`attach`, 0.6.0).
 - [x] A picture from the files or the gallery behind the +, and a pasted one (0.11.0).
-- [ ] A file card in the bubble (a PDF, a log) behind the +.
+- [x] A file card in the bubble (a PDF, a log) behind the +, dropped on the thread or pasted (0.13.0).
 - [ ] Reply to a message (the quoted bubble on top) and reactions.
 - [ ] A `system` kind: a short centered line ("Dana joined", "Moved to Friday").
 - [x] Markdown tables (0.10.0), with buttons in the message and a pinned message above the box.

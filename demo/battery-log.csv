@@ -1,0 +1,7 @@
+time,phone,level,alert
+08:00,first,81,no
+08:15,first,83,no
+08:30,first,85,yes
+08:45,first,86,yes
+09:00,second,84,no
+09:15,second,86,no

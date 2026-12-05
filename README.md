@@ -115,7 +115,9 @@ el.innerHTML = renderThread([{ from: 'me', text: 'Hi, *Alex*! See you ~Wed~ _Thu
 | `copy` | `true` | The Copy button on code blocks. |
 | `chips` | `[]` | Suggestion chips: strings, or `{ label, text?, fill? }`. A chip sends its text; with `fill` it puts it in the box instead. |
 | `toggles` | `[]` | Checkboxes under the box: `{ name, label, checked? }`. Their values go with every message in `meta.toggles`. |
-| `attach` | `[]` | `['camera']` puts a + left of the box with Camera: a photo, a preview with a caption, then `onSend(text, { photo, caption })` with the photo as a JPEG `Blob`. The bubble shows the photo at once (a small copy that stays on the page); give the saved message an `image` to keep it. A computer uses the live camera; a phone, its own camera app. `'image'` adds Image: a PNG, JPEG, GIF, WebP or BMP from the files (a phone's gallery), never SVG. With either one, a picture pasted into the box (a screenshot, Ctrl+V) opens the same preview; a paste that also brings text stays text. The text already in the box becomes the caption and leaves the box with the photo. Every picture reaches the app as a JPEG of at most 2048 px on the long side, on white. |
+| `attach` | `[]` | `['camera']` puts a + left of the box with Camera: a photo, a preview with a caption, then `onSend(text, { photo, caption })` with the photo as a JPEG `Blob`. The bubble shows the photo at once (a small copy that stays on the page); give the saved message an `image` to keep it. A computer uses the live camera; a phone, its own camera app. `'image'` adds Image: a PNG, JPEG, GIF, WebP or BMP from the files (a phone's gallery), never SVG. With either one, a picture pasted into the box (a screenshot, Ctrl+V) opens the same preview; a paste that also brings text stays text. The text already in the box becomes the caption and leaves the box with the photo. Every picture reaches the app as a JPEG of at most 2048 px on the long side, on white. `'file'` adds File: any file (a PDF, a spreadsheet) waits on a card above the box (icon, name, size and a ✕) until the next message, which takes it even with no words; then `onSend(text, { file, caption })` gets the `File`, and the bubble shows its card at once. One file at a time: another one takes its place. A file dropped on the thread, or pasted into the box (copied in the file manager), comes in the same way; a picture still goes to the photo's preview when the + also has `camera` or `image`. |
+| `fileTypes` | `[]` | What File takes: extensions (`'.pdf'`) and types (`'application/pdf'`, `'text/*'`). It is the picker's `accept`, and a file of another type that is dropped or pasted is refused with a line above the box (`strings.fileRefused`). Empty takes any file. |
+| `fileMax` | 25 MiB | The largest file File takes, in bytes; a bigger one is refused the same way (`strings.fileTooBig`). `0`: no limit. |
 | `enterSends` | `true` | Enter sends and Shift+Enter breaks the line. `false` leaves Enter alone (Ctrl+Enter or Cmd+Enter still sends). |
 | `sendState` | none | The state a new message starts with in the store, e.g. `'queued'` while the other side is busy. |
 | `autoScroll` | `true` | Bring a new message into view. |
@@ -127,15 +129,15 @@ el.innerHTML = renderThread([{ from: 'me', text: 'Hi, *Alex*! See you ~Wed~ _Thu
 | `timeZone` | browser | Time zone of the times and days, e.g. `'America/Sao_Paulo'`. Pass it when rendering on a server. |
 | `hour12` | the locale's | `true` for `5:50 PM`, `false` for `17:50`; left out, the locale decides. |
 | `hydrate` | `false` | Take over a thread already in the element (from `renderThread`) instead of drawing it, with the options it was drawn with. |
-| `onSend` | none | `(text, { toggles, message, chat, photo?, caption? })` after a message is sent. Return a message object to replace the draft (its `id`, `state`...). Throw to mark it failed (`state: 'failed'`, a red mark labelled "Not sent"). |
+| `onSend` | none | `(text, { toggles, message, chat, photo?, file?, caption? })` after a message is sent. Return a message object to replace the draft (its `id`, `state`...). Throw to mark it failed (`state: 'failed'`, a red mark labelled "Not sent"). |
 | `onRemove` | none | `(message)` when × takes back a queued message. |
 | `onChange` | none | Every `send`, `append`, `remove` and `load`. |
 | `onError` | `console.error` | Called when the store or a callback fails. The thread also fires a `chat-error` event. |
 | `now` | `() => new Date()` | The clock, for tests. |
 
-The returned chat has `append(message)`, `updateMessage(id, patch)`, `update({ messages?, typing?, waiting? })`, `setTyping(value)`, `setWaiting(value)`, `setResolved(value)`, `send(text, { photo }?)`, `openCamera()`, `pickImage()`, `reload()`, `configure(options)`, `focus()`, `messages`, `resolved`, `el`, `composer` and `destroy()`. A message from the other side passed to `append` clears the typing dots and the waiting line. A message whose `id` is already in the thread changes that one instead of adding a copy, so a live feed that echoes what was just sent shows it once. `configure` keeps the text being typed, the toggles' boxes and the focus; its `strings` merge with the ones already given. `destroy` takes out the thread and nothing else in the element.
+The returned chat has `append(message)`, `updateMessage(id, patch)`, `update({ messages?, typing?, waiting? })`, `setTyping(value)`, `setWaiting(value)`, `setResolved(value)`, `send(text, { photo | file }?)`, `openCamera()`, `pickImage()`, `pickFile()`, `reload()`, `configure(options)`, `focus()`, `messages`, `resolved`, `attached` (the file waiting above the box, or `null`), `el`, `composer` and `destroy()`. A message from the other side passed to `append` clears the typing dots and the waiting line. A message whose `id` is already in the thread changes that one instead of adding a copy, so a live feed that echoes what was just sent shows it once. `configure` keeps the text being typed, the file waiting above the box, the toggles' boxes and the focus; its `strings` merge with the ones already given. `destroy` takes out the thread and nothing else in the element.
 
-`core.js` exports the pure pieces: `renderThread`, `renderList`, `renderMessage`, `renderPinned`, `renderComposer`, `renderTyping`, `renderMarkdown`, `renderWhatsApp`, `renderPlain`, `normalizeMessage`, `reviseMessage`, `keepOriginal`, `pinnedOf`, `formatTime`, `dayKey`, `dayLabel`, `escapeHtml`, `safeUrl`, `linkify`, `DEFAULT_STRINGS`, `DEFAULTS`, `KINDS`, `STATES` and `LIMITS`.
+`core.js` exports the pure pieces: `renderThread`, `renderList`, `renderMessage`, `renderPinned`, `renderComposer`, `renderFileCard`, `renderAttached`, `renderTyping`, `renderMarkdown`, `renderWhatsApp`, `renderPlain`, `normalizeMessage`, `reviseMessage`, `keepOriginal`, `pinnedOf`, `formatTime`, `dayKey`, `dayLabel`, `escapeHtml`, `safeUrl`, `linkify`, `normalizeFile`, `normalizeFileTypes`, `acceptsFile`, `fileKind`, `formatSize`, `DEFAULT_STRINGS`, `DEFAULTS`, `KINDS`, `STATES` and `LIMITS`.
 
 ## Messages
 
@@ -153,11 +155,29 @@ The returned chat has `append(message)`, `updateMessage(id, patch)`, `update({ m
   title,       // a line above the text: 'Note of the day'
   format,      // 'markdown' | 'whatsapp' | 'plain', to override the thread's
   image,       // a photo above the text: '/photos/1.jpg', './a.jpg' or { src, alt, width?, height? }; a click opens it full size
+  file,        // a file's card above the text: '/files/q3.xlsx' or { name, url?, size?, type? }; with a url, a click opens it in a new tab
   pinned,      // true: shown above the box, rewritten in place (see the pinned message)
   original,    // the first text of a pinned message, kept by the thread and the stores when the text changes
   meta,        // your own object, kept by the stores
 }
 ```
+
+### Files: a card in the bubble
+
+```js
+const chat = createChat(el, {
+  attach: ['image', 'file'],
+  fileTypes: ['.pdf', '.xlsx', '.csv'],
+  async onSend(text, { file, photo }) {
+    if (!file) return;
+    const { url } = await upload(file);                                // your own upload
+    return { file: { name: file.name, size: file.size, type: file.type, url } };
+  },
+});
+chat.append({ from: 'other', text: 'The summary:', file: { name: 'summary.pdf', url: '/files/7', size: 245760 } });
+```
+
+The thread never uploads anything: the `File` reaches `onSend` (or the store sees `draft.file` with its name, size and type) and the app puts it where it keeps files. Until the saved message brings a `url`, the card is not a link. With a `url` it opens the file in a new tab; its icon says what it is (a PDF, a spreadsheet or a CSV, a text document, anything else), and below the name go the extension and the size in the thread's `locale`. `createSqliteStore` keeps `file` in its own column, and its handler takes the name, size and type from the browser but never the `url`: the app sets it with `store.update(thread, id, { file })`. The words for it are `file`, `removeFile`, `fileRefused` and `fileTooBig` (`{name}` and `{max}` are filled in); the colors, `--ct-filecard`, `--ct-file-pdf`, `--ct-file-sheet` and `--ct-file-doc`.
 
 ### Notes: a narrator without a bubble
 

@@ -26,6 +26,7 @@
   --ct-send-icon: #e6f3ee;
   --ct-camera: #ff2e74;
   --ct-image: #8c6cff;
+  --ct-file: #4c9bf0;
   --ct-alert: #f85149;
   --ct-day: #151a20;
   --ct-chip: #12171d;
@@ -54,6 +55,12 @@
   --ct-pinned: var(--ct-field);
   --ct-pinned-head: var(--ct-day);
   --ct-pinned-border: var(--ct-field-border);
+  /* a file's card: its background, and the color of its icon by what it is */
+  --ct-filecard: rgba(127, 127, 127, .14);
+  --ct-filecard-hover: rgba(127, 127, 127, .24);
+  --ct-file-pdf: #f0606a;
+  --ct-file-sheet: #3fb950;
+  --ct-file-doc: #58a6ff;
 
   display: flex;
   flex-direction: column;
@@ -344,7 +351,8 @@
 .ct-menu-icon svg { width: 20px; height: 20px; fill: currentColor; }
 .ct-menu-icon--camera { color: var(--ct-camera); }
 .ct-menu-icon--image { color: var(--ct-image); }
-.ct-file, .ct-pick { display: none; }
+.ct-menu-icon--file { color: var(--ct-file); }
+.ct-file, .ct-pick, .ct-pickfile { display: none; }
 .ct-cam {
   position: fixed;
   inset: 0;
@@ -380,6 +388,41 @@
   .ct-img img:not([width]) { max-height: 220px; }
 }
 .ct-img:focus-visible { outline: 2px solid var(--ct-focus); outline-offset: 2px; }
+
+/* a file in the bubble (a link that opens it, once it has a URL), and the one waiting above the box */
+.ct-filecard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: min(100%, 340px);
+  margin: 2px 0 6px;
+  padding: 8px 14px 8px 8px;
+  border-radius: 10px;
+  background: var(--ct-filecard);
+  color: var(--ct-text);
+}
+.ct a.ct-filecard, .ct a.ct-filecard:hover { color: var(--ct-text); }
+.ct a.ct-filecard:hover { background: var(--ct-filecard-hover); }
+.ct a.ct-filecard:focus-visible { outline: 2px solid var(--ct-focus); outline-offset: 2px; }
+.ct-filecard-icon { display: grid; flex: none; place-items: center; width: 32px; height: 36px; color: var(--ct-muted); }
+.ct-filecard-icon svg { width: 32px; height: 32px; fill: currentColor; }
+.ct-filecard-icon--pdf { color: var(--ct-file-pdf); }
+.ct-filecard-icon--sheet { color: var(--ct-file-sheet); }
+.ct-filecard-icon--doc { color: var(--ct-file-doc); }
+.ct-filecard-mark { fill: #fff; }
+.ct-filecard-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.ct-filecard-name { overflow: hidden; font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ct-filecard-meta { color: var(--ct-muted); font-size: 12px; }
+.ct-msg--note > .ct-filecard { margin-bottom: 8px; }
+.ct-attached { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+.ct-attached .ct-filecard { min-width: 0; margin: 0; border: 1px solid var(--ct-field-border); background: var(--ct-field); }
+.ct-attached-remove { display: grid; flex: none; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ct-muted); cursor: pointer; }
+.ct-attached-remove:hover, .ct-attached-remove:focus-visible { color: var(--ct-text); }
+.ct-attached-remove svg { width: 18px; height: 18px; }
+.ct-refused { margin: 0 0 8px; color: var(--ct-alert); font-size: 13px; }
+/* a file dragged over the thread: it can be dropped here */
+.ct.ct-dropping { outline: 2px dashed var(--ct-focus); outline-offset: 4px; border-radius: 12px; }
 .ct-viewer .ct-cam-view { padding-bottom: 16px; cursor: zoom-out; }
 .ct-viewer-img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; cursor: default; }
 .ct-cam-top { display: flex; align-items: center; gap: 12px; padding: 12px 16px; font-size: 15px; }
@@ -599,6 +642,11 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
   --ct-row-wait: rgba(212, 167, 44, .1);
   --ct-row-edit: rgba(9, 105, 218, .07);
   --ct-said: #0b7285;
+  --ct-filecard: rgba(31, 35, 40, .06);
+  --ct-filecard-hover: rgba(31, 35, 40, .11);
+  --ct-file-pdf: #cf222e;
+  --ct-file-sheet: #1a7f37;
+  --ct-file-doc: #0969da;
   --ct-font-size: 14.2px;
   color-scheme: light;
 }
@@ -658,6 +706,11 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
   --ct-row-wait: rgba(212, 167, 44, .1);
   --ct-row-edit: rgba(9, 105, 218, .07);
   --ct-said: #0b7285;
+  --ct-filecard: rgba(31, 35, 40, .06);
+  --ct-filecard-hover: rgba(31, 35, 40, .11);
+  --ct-file-pdf: #cf222e;
+  --ct-file-sheet: #1a7f37;
+  --ct-file-doc: #0969da;
   color-scheme: light;
 }
 
@@ -702,6 +755,11 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
     --ct-row-wait: rgba(212, 167, 44, .1);
     --ct-row-edit: rgba(9, 105, 218, .07);
     --ct-said: #0b7285;
+    --ct-filecard: rgba(31, 35, 40, .06);
+    --ct-filecard-hover: rgba(31, 35, 40, .11);
+    --ct-file-pdf: #cf222e;
+    --ct-file-sheet: #1a7f37;
+    --ct-file-doc: #0969da;
     color-scheme: light;
   }
 }

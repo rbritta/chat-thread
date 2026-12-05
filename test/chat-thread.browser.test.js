@@ -1146,6 +1146,176 @@ test('an image pasted into the box opens the preview; a paste with text stays te
   await ctx.close();
 });
 
+test('the + menu\'s File: the file waits on a card above the box and goes with the next message; ✕ takes it away; a wrong type or size is refused', async (t) => {
+  if (!browser) return t.skip(skip);
+  const { p, ctx, errors } = await page(1200, 900);
+  await installSandbox(p);
+  await p.evaluate(async () => {
+    window.sent = [];
+    const { chat } = await window.sandbox({
+      attach: ['image', 'file'], fileTypes: ['.pdf', '.xlsx', 'text/csv'], fileMax: 300000, store: (await import('/src/chat-thread.js')).memoryStore(),
+      onSend: async (text, info) => {
+        window.sent.push({ text, caption: info.caption, isFile: info.file instanceof File, name: info.file?.name, size: info.file?.size, meta: info.message.meta });
+        return { state: 'sent' };
+      },
+    });
+    window.box = chat;
+  });
+  const sb = p.locator('.sandbox');
+  const pdf = (name, size) => ({ name, mimeType: 'application/pdf', buffer: Buffer.alloc(size, 37) });
+  await sb.locator('.ct-attach').click();
+  assert.deepEqual(await sb.locator('.ct-menu-item').allTextContents(), ['Image', 'File']);
+  const chooser = p.waitForEvent('filechooser');
+  await sb.locator('.ct-menu-item[data-attach="file"]').click();
+  const picker = await chooser;
+  assert.deepEqual(await picker.element().evaluate((i) => [i.className, i.accept]), ['ct-pickfile', '.pdf,.xlsx,text/csv']);
+  await picker.setFiles(pdf('statement.pdf', 240000));
+  // waiting above the box: Send is ready with no words, and the box has the focus for some
+  await sb.locator('.ct-attached').waitFor();
+  assert.equal(await sb.locator('.ct-attached .ct-filecard-name').textContent(), 'statement.pdf');
+  assert.equal(await sb.locator('.ct-attached .ct-filecard-meta').textContent(), 'PDF · 234 KB');
+  assert.equal(await sb.locator('.ct-attached a').count(), 0, 'not a link yet');
+  assert.equal(await sb.locator('.ct-send').isEnabled(), true);
+  assert.equal(await p.evaluate(() => document.activeElement?.classList.contains('ct-input')), true);
+  assert.equal(await p.evaluate(() => window.box.attached?.name), 'statement.pdf');
+  // the composer keeps it through configure
+  await p.evaluate(() => window.box.configure({ strings: { placeholder: 'Write' } }));
+  assert.equal(await sb.locator('.ct-attached .ct-filecard-name').textContent(), 'statement.pdf');
+  await sb.locator('.ct-input').press('Enter');
+  await p.waitForFunction(() => window.sent.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.sent[0]), {
+    text: '', caption: '', isFile: true, name: 'statement.pdf', size: 240000, meta: { file: { name: 'statement.pdf', type: 'application/pdf', size: 240000 } },
+  });
+  assert.equal(await sb.locator('.ct-attached').count(), 0, 'it went with the message');
+  assert.equal(await sb.locator('.ct-send').isEnabled(), false);
+  const bubble = sb.locator('.ct-msg--mine').last();
+  assert.deepEqual(await bubble.evaluate((m) => [m.classList.contains('ct-msg--file'), m.querySelector('.ct-filecard-name')?.textContent, !!m.querySelector('.ct-body'), !!m.querySelector('.ct-meta time')]), [true, 'statement.pdf', false, true]);
+  assert.equal(await p.evaluate(() => window.box.messages.at(-1).file?.name), 'statement.pdf', 'the store keeps the file');
+
+  // refused by type and by size: one line that says why, nothing attached, gone at the next keystroke
+  await sb.locator('.ct-pickfile').setInputFiles({ name: 'setup.exe', mimeType: 'application/x-msdownload', buffer: Buffer.alloc(10) });
+  assert.equal(await sb.locator('.ct-refused').textContent(), 'setup.exe cannot be sent');
+  assert.equal(await sb.locator('.ct-refused').getAttribute('role'), 'alert');
+  assert.equal(await sb.locator('.ct-attached').count(), 0);
+  await sb.locator('.ct-input').press('x');
+  assert.equal(await sb.locator('.ct-refused').count(), 0);
+  await sb.locator('.ct-pickfile').setInputFiles(pdf('scan.pdf', 400000));
+  assert.equal(await sb.locator('.ct-refused').textContent(), 'scan.pdf is over 293 KB');
+  // a refusal leaves the file already waiting where it is; another file takes its place
+  await sb.locator('.ct-pickfile').setInputFiles({ name: 'q3.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.alloc(2048) });
+  assert.equal(await sb.locator('.ct-refused').count(), 0);
+  await sb.locator('.ct-pickfile').setInputFiles({ name: 'setup.exe', mimeType: 'application/x-msdownload', buffer: Buffer.alloc(10) });
+  assert.equal(await sb.locator('.ct-attached .ct-filecard-name').textContent(), 'q3.xlsx');
+  await sb.locator('.ct-pickfile').setInputFiles({ name: 'log.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') });
+  assert.deepEqual(await sb.locator('.ct-attached .ct-filecard-name').allTextContents(), ['log.csv'], 'one at a time');
+  // ✕ takes it away and gives the focus back to the box; the text in the box stays
+  await sb.locator('.ct-attached-remove').click();
+  assert.equal(await sb.locator('.ct-attached').count(), 0);
+  assert.equal(await sb.locator('.ct-input').inputValue(), 'x');
+  assert.equal(await p.evaluate(() => document.activeElement?.classList.contains('ct-input')), true);
+  assert.equal(await p.evaluate(() => window.box.attached), null);
+
+  // with words: the file goes with them, and the words are the message's text and the caption
+  await sb.locator('.ct-input').fill('the third quarter');
+  const again = p.waitForEvent('filechooser');
+  await p.evaluate(() => window.box.pickFile());
+  await (await again).setFiles({ name: 'q3.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.alloc(52000) });
+  await sb.locator('.ct-send').click();
+  await p.waitForFunction(() => window.sent.length === 2);
+  const second = await p.evaluate(() => window.sent[1]);
+  assert.deepEqual([second.text, second.caption, second.name], ['the third quarter', 'the third quarter', 'q3.xlsx']);
+  assert.equal(await sb.locator('.ct-input').inputValue(), '');
+  const last = sb.locator('.ct-msg--mine').last();
+  assert.deepEqual(await last.evaluate((m) => [m.querySelector('.ct-filecard-meta').textContent, m.querySelector('.ct-body').textContent.includes('the third quarter')]), ['XLSX · 51 KB', true]);
+  // chips and reply buttons send their own text and leave a waiting file alone
+  await sb.locator('.ct-pickfile').setInputFiles(pdf('later.pdf', 100));
+  await p.evaluate(() => window.box.send('just words'));
+  await p.waitForFunction(() => window.sent.length === 3);
+  assert.equal(await p.evaluate(() => window.sent[2].name), undefined);
+  assert.equal(await sb.locator('.ct-attached .ct-filecard-name').textContent(), 'later.pdf');
+
+  // a saved file with a URL: a card that opens it in a new tab, in the text's color, a long name cut short inside the bubble
+  await p.evaluate(() => window.box.append({ from: 'other', author: 'Assistant', text: 'Here it is.', file: { name: `${'very long name '.repeat(8)}.pdf`, url: './battery-log.csv', size: 135 } }));
+  const card = sb.locator('.ct-msg--theirs').last().locator('a.ct-filecard');
+  assert.deepEqual([await card.getAttribute('target'), await card.getAttribute('rel')], ['_blank', 'noopener noreferrer']);
+  const look = await card.evaluate((a) => {
+    const name = a.querySelector('.ct-filecard-name');
+    const msg = a.closest('.ct-msg').getBoundingClientRect();
+    return { color: getComputedStyle(name).color, text: getComputedStyle(a.closest('.ct')).color, underline: getComputedStyle(a).textDecorationLine, cut: name.scrollWidth > name.clientWidth, inside: a.getBoundingClientRect().right <= msg.right + 0.5 };
+  });
+  assert.deepEqual([look.color, look.underline, look.cut, look.inside], [look.text, 'none', true, true]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('files dropped on the thread or pasted into the box: a picture goes to the photo\'s preview, another file waits for the next message', async (t) => {
+  if (!browser) return t.skip(skip);
+  const { p, ctx, errors } = await page(1200, 900);
+  await installSandbox(p);
+  await p.evaluate(async () => {
+    const { chat, el } = await window.sandbox({ attach: ['image', 'file'] });
+    el.classList.add('both');
+    window.both = chat;
+    const only = await window.sandbox({ attach: ['file'] });
+    only.el.classList.add('only');
+    const none = await window.sandbox({});
+    none.el.classList.add('none');
+    const file = async (name, type) => {
+      if (type !== 'image/png') return new File(['%PDF-1.4'], name, { type });
+      const c = document.createElement('canvas');
+      c.width = 40;
+      c.height = 30;
+      return new File([await new Promise((r) => c.toBlob(r, type))], name, { type });
+    };
+    // a drag the way a browser makes one from the file manager
+    window.drag = async (sel, type, { name = 'a.pdf', mime = 'application/pdf', leave = false } = {}) => {
+      const target = document.querySelector(sel);
+      const data = new DataTransfer();
+      data.items.add(await file(name, mime));
+      const over = new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true });
+      target.dispatchEvent(over);
+      const root = target.closest('.ct');
+      const marked = root.classList.contains('ct-dropping');
+      if (leave) target.dispatchEvent(new DragEvent('dragleave', { dataTransfer: data, bubbles: true, relatedTarget: null }));
+      else target.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+      return { taken: over.defaultPrevented, marked, after: root.classList.contains('ct-dropping') };
+    };
+    window.paste = async (sel, { name, mime, text = '' }) => {
+      const data = new DataTransfer();
+      if (text) data.setData('text/plain', text);
+      data.items.add(await file(name, mime));
+      return !document.querySelector(sel).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    };
+  });
+  // a PDF dragged over the list: the thread shows it can take it; leaving takes the mark away
+  assert.deepEqual(await p.evaluate(() => window.drag('.both .ct-list', 'drop', { leave: true })), { taken: true, marked: true, after: false });
+  assert.deepEqual(await p.evaluate(() => window.drag('.both .ct-list', 'drop')), { taken: true, marked: true, after: false });
+  assert.equal(await p.locator('.both .ct-attached .ct-filecard-name').textContent(), 'a.pdf');
+  // a picture dropped where the + takes pictures: the photo's preview, with nothing to take again
+  await p.evaluate(() => window.drag('.both .ct-input', 'drop', { name: 'shot.png', mime: 'image/png' }));
+  await p.waitForSelector('.ct-cam .ct-cam-shot:not([hidden])');
+  assert.equal(await p.locator('.ct-cam-retake').isHidden(), true);
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('.both .ct-attached .ct-filecard-name').textContent(), 'a.pdf', 'the waiting file is still there');
+  // pasted: a PDF waits as a file; with text it stays text
+  assert.equal(await p.evaluate(() => window.paste('.both .ct-input', { name: 'pasted.pdf', mime: 'application/pdf' })), true);
+  assert.equal(await p.locator('.both .ct-attached .ct-filecard-name').textContent(), 'pasted.pdf');
+  assert.equal(await p.evaluate(() => window.paste('.both .ct-input', { name: 'other.pdf', mime: 'application/pdf', text: 'words' })), false);
+  assert.equal(await p.locator('.both .ct-attached .ct-filecard-name').textContent(), 'pasted.pdf');
+  // where the + takes only files, a picture is a file like any other
+  await p.evaluate(() => window.drag('.only .ct-list', 'drop', { name: 'shot.png', mime: 'image/png' }));
+  assert.equal(await p.locator('.ct-cam').count(), 0);
+  assert.equal(await p.locator('.only .ct-attached .ct-filecard-name').textContent(), 'shot.png');
+  assert.equal(await p.evaluate(() => window.paste('.only .ct-input', { name: 'next.png', mime: 'image/png' })), true);
+  assert.equal(await p.locator('.only .ct-attached .ct-filecard-name').textContent(), 'next.png');
+  // a thread whose + offers nothing lets the drag and the paste be
+  assert.deepEqual(await p.evaluate(() => window.drag('.none .ct-list', 'drop', { leave: true })), { taken: false, marked: false, after: false });
+  assert.equal(await p.evaluate(() => window.paste('.none .ct-input', { name: 'x.pdf', mime: 'application/pdf' })), false);
+  assert.equal(await p.locator('.none .ct-attached').count(), 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test('a photo in a bubble: a thumbnail that opens full size; Escape, the X or outside the photo closes it', async (t) => {
   if (!browser) return t.skip(skip);
   for (const width of [1200, 360]) {

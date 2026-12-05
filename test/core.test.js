@@ -6,6 +6,7 @@ import {
   DEFAULT_STRINGS, authorTone, dayKey, dayLabel, escapeHtml, formatTime, isLong, linkify, normalizeChips, normalizeMessage,
   normalizeAttach, normalizeToggles, renderComposer, renderList, renderMarkdown, renderMessage, renderPinned, renderPlain, renderThread, renderTyping, renderWhatsApp,
   keepOriginal, pinnedOf, resolveOptions, reviseMessage, safeUrl, PICTURE_TYPES,
+  acceptsFile, fileKind, formatSize, normalizeFile, normalizeFileTypes, renderAttached, renderFileCard, DEFAULTS,
 } from '../src/core.js';
 
 const UTC = { timeZone: 'UTC', locale: 'en-US' };
@@ -92,7 +93,7 @@ test('times and day labels follow the time zone and the locale', () => {
 
 test('normalizeMessage falls back on bad input instead of throwing', () => {
   const m = normalizeMessage({ id: '7', from: 'admin', kind: 'aside', text: 42, at: 'nope', state: 'lost', alert: 'yes', format: 'html', meta: [1] });
-  assert.deepEqual(m, { id: '7', from: 'other', kind: 'bubble', author: '', text: '42', at: null, state: null, alert: false, tag: '', title: '', format: null, meta: null, image: null, pinned: false, original: null });
+  assert.deepEqual(m, { id: '7', from: 'other', kind: 'bubble', author: '', text: '42', at: null, state: null, alert: false, tag: '', title: '', format: null, meta: null, image: null, file: null, pinned: false, original: null });
   assert.equal(normalizeMessage({ kind: 'note' }).kind, 'note');
   assert.equal(normalizeMessage({ id: 3, from: 'me' }).id, 3);
   assert.equal(normalizeMessage(null).from, 'other');
@@ -399,6 +400,86 @@ test('a photo in the bubble: a button with the picture before the text; only saf
   assert.match(html, /<button type="button" class="ct-img" aria-label="Ampliar" title="Ampliar"><img src="\/f\/1\.jpg\?a=1&amp;b=2" alt="x&quot;y" loading="lazy" decoding="async"><\/button><div class="ct-body">/);
   assert.match(html, /the shelf/);
   assert.doesNotMatch(renderMessage({ text: 'a' }), /ct-img/);
+});
+
+test('a file in the bubble: a URL or { name, url?, size?, type? }; only safe URLs; the name from the URL when not given', () => {
+  assert.deepEqual(normalizeFile('/files/Plano%20de%20contas.xlsx?v=2#top'), { name: 'Plano de contas.xlsx', url: '/files/Plano%20de%20contas.xlsx?v=2#top' });
+  assert.deepEqual(normalizeFile({ name: ' report.pdf ', url: 'https://x.test/r/9', size: 245760, type: 'Application/PDF' }), { name: 'report.pdf', url: 'https://x.test/r/9', size: 245760, type: 'application/pdf' });
+  assert.deepEqual(normalizeFile({ name: 'a.csv', url: 'javascript:alert(1)' }), { name: 'a.csv' }, 'a bad URL goes, the name stays');
+  assert.equal(normalizeFile('javascript:alert(1)'), null);
+  assert.equal(normalizeFile({ url: 'data:text/html,x' }), null);
+  assert.equal(normalizeFile({ name: '   ' }), null);
+  assert.equal(normalizeFile({ name: { toString: () => 'x' } }), null, 'a name is text');
+  assert.equal(normalizeFile(null), null);
+  assert.deepEqual(normalizeFile({ name: 'a\u0000b\n.txt', size: -1, type: 'not a type' }), { name: 'ab.txt' });
+  assert.deepEqual(normalizeFile({ name: 'x.bin', size: 1.5 }), { name: 'x.bin' });
+  assert.equal(normalizeFile({ name: 'n'.repeat(400) }).name.length, 255);
+  assert.equal(normalizeFile('/a/%E0%A4%A.pdf').name, '%E0%A4%A.pdf', 'a segment that does not decode stays as it is');
+  assert.equal(normalizeMessage({}).file, null);
+  assert.deepEqual(normalizeMessage({ file: '/f/a.pdf' }).file, { name: 'a.pdf', url: '/f/a.pdf' });
+  assert.deepEqual(reviseMessage({ id: 1, text: 'x', file: { name: 'a.pdf' } }, { file: { name: 'a.pdf', url: '/f/1' } }).file, { name: 'a.pdf', url: '/f/1' }, 'the app fills the URL in later');
+});
+
+test('a file card: a link that opens the file in a new tab, its icon by kind, the extension and the size in the thread\'s locale', () => {
+  assert.equal(fileKind({ name: 'a.PDF' }), 'pdf');
+  assert.equal(fileKind({ name: 'x', type: 'application/pdf' }), 'pdf');
+  assert.deepEqual(['a.xlsx', 'a.xls', 'a.ods', 'a.csv'].map((name) => fileKind({ name })), ['sheet', 'sheet', 'sheet', 'sheet']);
+  assert.equal(fileKind({ name: 'x', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'sheet');
+  assert.deepEqual([fileKind({ name: 'a.docx' }), fileKind({ name: 'a.txt' }), fileKind({ name: 'a.zip' }), fileKind({ name: 'README' })], ['doc', 'doc', 'other', 'other']);
+  assert.deepEqual([0, 512, 1023, 1024, 1536, 245760, 1288490, 52428800].map((n) => formatSize(n, UTC)), ['0 B', '512 B', '1,023 B', '1 KB', '1.5 KB', '240 KB', '1.2 MB', '50 MB']);
+  assert.equal(formatSize(1288490, { locale: 'pt-BR' }), '1,2 MB');
+  assert.equal(formatSize(-1), '');
+  assert.equal(formatSize(1536, { locale: 'not a locale!' }), formatSize(1536, {}), 'a bad locale falls back');
+
+  const link = renderFileCard({ name: 'Q3 <report>.pdf', url: '/f/1?a=1&b=2', size: 245760 }, UTC);
+  assert.match(link, /^<a class="ct-filecard ct-filecard--pdf" href="\/f\/1\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer"><span class="ct-filecard-icon ct-filecard-icon--pdf"><svg[^>]*aria-hidden="true">/);
+  assert.match(link, /<span class="ct-filecard-name" title="Q3 &lt;report&gt;\.pdf">Q3 &lt;report&gt;\.pdf<\/span><span class="ct-filecard-meta">PDF · 240 KB<\/span><\/span><\/a>$/);
+  const waiting = renderFileCard({ name: 'notes' }, UTC);
+  assert.match(waiting, /^<span class="ct-filecard ct-filecard--other">/, 'no URL: not a link');
+  assert.doesNotMatch(waiting, /ct-filecard-meta/, 'no extension and no size: no second line');
+  assert.equal(renderFileCard(null), '');
+
+  // in a bubble: before the text; with no text, the card and the time below it
+  const theirs = renderMessage({ from: 'other', author: 'Ana', text: 'here it is', file: { name: 'a.xlsx', url: '/f/a.xlsx', size: 2048 }, at: '2026-11-13T19:00:00Z' }, UTC);
+  assert.match(theirs, /^<div class="ct-msg ct-msg--theirs ct-msg--file"[^>]*><span class="ct-author">Ana<\/span><a class="ct-filecard ct-filecard--sheet"[^>]*>.*XLSX · 2 KB.*<\/a><div class="ct-body"><p>here it is/);
+  const alone = renderMessage({ from: 'me', text: '', file: { name: 'a.pdf', size: 10 }, at: '2026-11-13T19:00:00Z', state: 'sent' }, UTC);
+  assert.match(alone, /<\/span><\/span><\/span><span class="ct-meta"><time[^>]*>7:00 PM<\/time><svg class="ct-tick"/);
+  assert.doesNotMatch(alone, /ct-body/, 'no words, no empty body');
+  assert.match(renderMessage({ from: 'other', kind: 'note', text: 'the log', file: '/f/log.txt' }), /class="ct-msg ct-msg--note ct-msg--file".*ct-filecard--doc/);
+  assert.doesNotMatch(renderMessage({ text: 'a' }), /ct-filecard|ct-msg--file/);
+  assert.doesNotMatch(renderMessage({ text: '' }, UTC), /ct-filecard/);
+  assert.doesNotMatch(link + theirs + alone, / style=| on[a-z]+=/, 'no inline style or handler');
+});
+
+test('the + can offer File: its menu item and file input, with fileTypes as its accept; fileTypes and fileMax travel with the thread', () => {
+  assert.deepEqual(normalizeAttach(['file', 'image', 'file', 'pdf']), ['file', 'image']);
+  const box = renderComposer({ attach: ['image', 'file'], fileTypes: ['.PDF', 'application/pdf', '.xlsx', 'bad type', '.pdf', 'text/*', 42], strings: { file: 'Arquivo' } });
+  assert.match(box, /data-attach="image">.*<button type="button" class="ct-menu-item" role="menuitem" data-attach="file"><span class="ct-menu-icon ct-menu-icon--file"><svg[^>]*>.*<\/svg><\/span>Arquivo<\/button><\/div>/);
+  assert.match(box, /<input type="file" class="ct-pick"[^>]*><input type="file" class="ct-pickfile" accept="\.pdf,application\/pdf,\.xlsx,text\/\*" tabindex="-1" aria-hidden="true" hidden><div class="ct-field">/);
+  assert.match(renderComposer({ attach: ['file'] }), /<input type="file" class="ct-pickfile" tabindex="-1" aria-hidden="true" hidden>/, 'no fileTypes: any file');
+  assert.doesNotMatch(renderComposer({ attach: ['file'] }), /ct-pick"|class="ct-file"/);
+  assert.doesNotMatch(renderComposer({ attach: ['image'] }), /ct-pickfile/);
+  assert.deepEqual(normalizeFileTypes(['.PDF', ' .xlsx ', 'image/*', '../x', 'pdf', '.', 'a/b/c']), ['.pdf', '.xlsx', 'image/*']);
+  assert.deepEqual(normalizeFileTypes('pdf'), []);
+  assert.equal(DEFAULTS.fileMax, 25 * 1024 * 1024);
+  assert.equal(resolveOptions({}).fileMax, 25 * 1024 * 1024);
+  assert.equal(resolveOptions({ fileMax: 0 }).fileMax, 0, '0: no limit');
+  assert.equal(resolveOptions({ fileMax: 1000.7 }).fileMax, 1000);
+  assert.equal(resolveOptions({ fileMax: -5 }).fileMax, DEFAULTS.fileMax);
+  assert.equal(resolveOptions({ fileMax: 'lots' }).fileMax, DEFAULTS.fileMax);
+  assert.ok(acceptsFile({ name: 'A.PDF', type: '' }, ['.pdf']));
+  assert.ok(acceptsFile({ name: 'x', type: 'application/pdf' }, ['application/pdf']));
+  assert.ok(acceptsFile({ name: 'x', type: 'text/csv' }, ['text/*']));
+  assert.ok(!acceptsFile({ name: 'a.exe', type: 'application/x-msdownload' }, ['.pdf', 'text/*']));
+  assert.ok(acceptsFile({ name: 'a.exe' }, []), 'no list: any file');
+  const carried = renderThread([], { attach: ['file'], fileTypes: ['.pdf'], fileMax: 1024 });
+  assert.match(carried, /data-options="[^"]*&quot;fileTypes&quot;:\[&quot;\.pdf&quot;\][^"]*&quot;fileMax&quot;:1024/);
+  assert.doesNotMatch(renderThread([], { attach: ['file'] }), /fileTypes|fileMax/, 'the defaults stay home');
+  assert.deepEqual([DEFAULT_STRINGS.file, DEFAULT_STRINGS.removeFile, DEFAULT_STRINGS.fileRefused, DEFAULT_STRINGS.fileTooBig], ['File', 'Remove the file', '{name} cannot be sent', '{name} is over {max}']);
+  const attached = renderAttached({ name: 'statement.pdf', size: 2048, type: 'application/pdf', url: '/never' }, { ...UTC, strings: { removeFile: 'Tirar' } });
+  assert.match(attached, /^<div class="ct-attached"><span class="ct-filecard ct-filecard--pdf">.*statement\.pdf.*PDF · 2 KB.*<\/span><button type="button" class="ct-attached-remove" aria-label="Tirar" title="Tirar"><svg/);
+  assert.doesNotMatch(attached, /href/, 'a file on its way is no link');
+  assert.equal(renderAttached(null), '');
 });
 
 const TABLE = [

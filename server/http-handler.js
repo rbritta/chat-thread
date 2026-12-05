@@ -74,7 +74,9 @@ export function createHttpHandler(store, { prefix = '/api/chat' } = {}) {
         const body = await readJson(req);
         if (!body || typeof body !== 'object') throw httpError(400, 'body must be an object');
         if (body.state !== undefined && body.state !== null && !BROWSER_STATES.includes(body.state)) throw httpError(400, `state must be one of ${BROWSER_STATES.join(', ')}`);
-        const draft = { from: 'me', text: body.text, meta: body.meta, ...(body.state ? { state: body.state } : {}) };
+        // a file from the browser is its name, size and type: where it lives (`url`) is for the app to say, with store.update
+        const file = body.file && typeof body.file === 'object' ? { name: body.file.name, size: body.file.size, type: body.file.type } : undefined;
+        const draft = { from: 'me', text: body.text ?? '', meta: body.meta, ...(file ? { file } : {}), ...(body.state ? { state: body.state } : {}) };
         return send(res, 201, await store.add(decode(m[1]), draft)), true;
       }
       m = rest.match(/^\/([^/]+)\/(\d+)$/);

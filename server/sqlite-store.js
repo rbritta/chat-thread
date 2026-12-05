@@ -14,7 +14,7 @@
  * A thread is any id you choose (`support`, `user-42`, `task:17`). Nothing is ever deleted:
  * removed messages keep their row with a timestamp.
  */
-import { FORMATS, KINDS, LIMITS, STATES, normalizeAt } from '../src/core.js';
+import { FORMATS, KINDS, LIMITS, STATES, normalizeAt, normalizeFile } from '../src/core.js';
 
 const COLUMNS = `
   id INTEGER PRIMARY KEY,
@@ -31,6 +31,7 @@ const COLUMNS = `
   meta TEXT,
   pinned INTEGER NOT NULL DEFAULT 0,
   original TEXT,
+  file TEXT,
   at TEXT NOT NULL,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, removed_at TEXT`;
 
@@ -55,6 +56,16 @@ function readMeta(text) {
   }
 }
 
+/** The file column as `{ name, url?, size?, type? }`, or null (none, or unreadable). */
+function readFile(text) {
+  if (!text) return null;
+  try {
+    return normalizeFile(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
 const fromRow = (r) => ({
   id: r.id,
   thread: r.thread,
@@ -70,6 +81,7 @@ const fromRow = (r) => ({
   meta: readMeta(r.meta),
   pinned: r.pinned === 1,
   original: r.original ?? null,
+  file: readFile(r.file),
   at: r.at,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -135,16 +147,24 @@ function toColumns(patch, { creating = false } = {}) {
     cols.meta = patch.meta === null ? null : JSON.stringify(patch.meta);
     if (cols.meta && cols.meta.length > MAX_META) throw new ValidationError('meta is too large');
   }
-  if (creating && !cols.text && !cols.title) throw new ValidationError('a message needs a text');
+  if (patch.file !== undefined) {
+    if (patch.file === null) cols.file = null;
+    else {
+      const file = normalizeFile(patch.file);
+      if (!file) throw new ValidationError('file must be a URL or { name, url?, size?, type? }');
+      cols.file = JSON.stringify(file);
+    }
+  }
+  if (creating && !cols.text && !cols.title && !cols.file) throw new ValidationError('a message needs a text');
   return cols;
 }
 
 export function createSqliteStore(db, { table = 'chat_messages', now = () => new Date().toISOString(), onChange = () => {} } = {}) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) throw new Error('invalid table name');
   db.exec(`CREATE TABLE IF NOT EXISTS ${table} (${COLUMNS})`);
-  // columns added after the table was made: kind in 0.2.0 (every message before it was a bubble), pinned and original in 0.10.0
+  // columns added after the table was made: kind in 0.2.0 (every message before it was a bubble), pinned and original in 0.10.0, file in 0.13.0
   const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
-  for (const [name, type] of [['kind', "TEXT NOT NULL DEFAULT 'bubble'"], ['pinned', 'INTEGER NOT NULL DEFAULT 0'], ['original', 'TEXT']]) {
+  for (const [name, type] of [['kind', "TEXT NOT NULL DEFAULT 'bubble'"], ['pinned', 'INTEGER NOT NULL DEFAULT 0'], ['original', 'TEXT'], ['file', 'TEXT']]) {
     if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   }
   db.exec(`CREATE INDEX IF NOT EXISTS ${table}_thread ON ${table}(thread, removed_at, id)`);
@@ -156,7 +176,7 @@ export function createSqliteStore(db, { table = 'chat_messages', now = () => new
 
   /**
    * Changes a message: `state`, `alert`, `text` (a streamed answer, or a pinned message rewritten), `kind`, `tag`,
-   * `title`, `format`, `meta`, `pinned`, `original`; or `{ removed: true }`. The first text a pinned message had
+   * `title`, `format`, `meta`, `pinned`, `original`, `file`; or `{ removed: true }`. The first text a pinned message had
    * stays in `original` when the text changes.
    */
   function update(thread, id, patch = {}, { from } = {}) {

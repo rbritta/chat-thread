@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-05
+
+### Added
+
+- `attach: ['file']`: the + menu's File picks any file (a PDF, a spreadsheet). It waits on a card above the box (icon, name, size and a ✕ that takes it away) and goes with the next message, which may have no words; `onSend(text, { file, caption })` gets the `File`, and the store sees `draft.file` (name, size, type) and `meta.file`. One at a time: another file takes its place. `chat.pickFile()` opens the picker and `chat.attached` is the file waiting; `chat.send(text, { file })` sends one from code; `configure` keeps it.
+- `fileTypes` (extensions and types, the picker's `accept`) and `fileMax` (bytes, 25 MiB by default, `0` for none): a file of another type or a bigger one is refused with one line above the box, gone at the next keystroke or click. New strings: `file`, `removeFile`, `fileRefused`, `fileTooBig`.
+- A file dropped on the thread, or pasted into the box (copied in the file manager), comes in the same way; a picture still opens the photo's preview where the + has `camera` or `image`. While a file is dragged over it, the thread shows a dashed outline.
+- A message's `file` (`{ name, url?, size?, type? }` or a URL) is a card above the text: an icon for a PDF, a spreadsheet or a CSV, a text document or anything else, the name, and the extension with the size in the thread's locale. With a `url` it is a link that opens the file in a new tab; without one (a file still on its way) it is not. A file with no words shows its card and the time below it. New colors: `--ct-file`, `--ct-filecard`, `--ct-filecard-hover`, `--ct-file-pdf`, `--ct-file-sheet`, `--ct-file-doc`.
+- `createSqliteStore` keeps `file` in a new column (added to older tables when the store opens), and a message may be only a file; its handler takes a file's name, size and type from the browser, never its `url`, which the app sets with `store.update`. `restStore` sends `draft.file`.
+- Core: `renderFileCard`, `renderAttached`, `normalizeFile`, `normalizeFileTypes`, `acceptsFile`, `fileKind` and `formatSize`.
+- Demo: File in the Questions thread's +, and a CSV card in its second question.
+
 ### Changed
 
 - CI and releases run on `actions/checkout` 7 and `actions/setup-node` 7; the live demo deploys with `configure-pages` 6, `upload-pages-artifact` 5 and `deploy-pages` 5.
@@ -205,7 +217,8 @@ First release, extracted from six apps that each drew their own conversation: tw
 - `memoryStore`, `localStore`, `restStore`, the SQLite store and the HTTP handler for Node.
 - `dist/` builds for a script tag (`window.ChatThread`) and for import (`chat-thread.mjs`). CSP-safe markup.
 
-[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/rbritta/chat-thread/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/rbritta/chat-thread/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/rbritta/chat-thread/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/rbritta/chat-thread/compare/v0.10.0...v0.11.0

@@ -77,13 +77,13 @@ export function Transcript({ messages }) {
 
 ```js
 // a message, as normalizeMessage returns it and the stores keep it
-{ id, from, kind /* bubble|note */, author, text, at /* ISO */, state /* pending|queued|sent|delivered|read|failed|null */, alert, tag, title, format, meta, image /* { src, alt, width?, height? } | null */, pinned /* boolean */, original /* string | null */ }
+{ id, from, kind /* bubble|note */, author, text, at /* ISO */, state /* pending|queued|sent|delivered|read|failed|null */, alert, tag, title, format, meta, image /* { src, alt, width?, height? } | null */, file /* { name, url?, size?, type? } | null */, pinned /* boolean */, original /* string | null */ }
 // browser store
 { load() -> { messages } | messages[], send(draft) -> message, remove?(id) }
 // server store (thread = any id: 'support', 'user-42', 'task:17')
 store.load(thread, { limit?, before? }) -> { messages }
 store.add(thread, draft) -> message                 // draft.from defaults to 'other'
-store.update(thread, id, patch, { from? }) -> message   // patch: state, alert, text, kind, tag, title, format, meta, pinned, original, or { removed: true }
+store.update(thread, id, patch, { from? }) -> message   // patch: state, alert, text, kind, tag, title, format, meta, pinned, original, file, or { removed: true }
 store.remove(thread, id, { from? }) -> { ok, id }
 store.threads({ limit? }) -> { threads: [{ thread, count, last }] }
 // onChange (server): { type: 'add' | 'update' | 'remove', thread, message, before?, patch? }

@@ -1,4 +1,4 @@
-/*! chat-thread v0.12.1 | MIT | https://github.com/rbritta/chat-thread */
+/*! chat-thread v0.13.0 | MIT | https://github.com/rbritta/chat-thread */
 (function (global) {
 'use strict';
 /**
@@ -10,7 +10,7 @@
  *   res.end(renderThread(messages, { author: 'Assistant', timeZone: 'America/Sao_Paulo' }));
  */
 
-const LIMITS = Object.freeze({ text: 20000, author: 80, title: 200, tag: 120, url: 2048, id: 120, chip: 400, chips: 12, toggles: 8 });
+const LIMITS = Object.freeze({ text: 20000, author: 80, title: 200, tag: 120, url: 2048, id: 120, chip: 400, chips: 12, toggles: 8, fileName: 255, fileTypes: 40 });
 /** My messages: a clock while `pending` or `queued`, ticks for `sent`, `delivered` and `read`; `failed` when sending threw. */
 const STATES = Object.freeze(['pending', 'queued', 'sent', 'delivered', 'read', 'failed']);
 const FORMATS = Object.freeze(['markdown', 'whatsapp', 'plain']);
@@ -51,6 +51,10 @@ const DEFAULT_STRINGS = Object.freeze({
   image: 'Image',
   chooseAnother: 'Choose another',
   enlarge: 'Enlarge photo',
+  file: 'File',
+  removeFile: 'Remove the file',
+  fileRefused: '{name} cannot be sent',
+  fileTooBig: '{name} is over {max}',
   pinned: 'Pinned',
   final: 'Final',
   pinnedHint: 'Rewritten in place as things are decided',
@@ -63,9 +67,10 @@ const DEFAULT_STRINGS = Object.freeze({
 /**
  * What the + left of the box can offer: `camera` takes a photo, `image` picks a picture from the
  * files (a phone's gallery). Either one also lets a picture pasted into the box in. Each goes to
- * the same preview, with a caption, and is sent as a photo.
+ * the same preview, with a caption, and is sent as a photo. `file` picks any file (a PDF, a
+ * spreadsheet): it waits on a card above the box and goes with the next message.
  */
-const ATTACH = Object.freeze(['camera', 'image']);
+const ATTACH = Object.freeze(['camera', 'image', 'file']);
 
 const DEFAULTS = Object.freeze({
   mode: 'chat',
@@ -84,6 +89,8 @@ const DEFAULTS = Object.freeze({
   chips: Object.freeze([]),
   toggles: Object.freeze([]),
   attach: Object.freeze([]),
+  fileTypes: Object.freeze([]),
+  fileMax: 25 * 1024 * 1024,
   locale: undefined,
   timeZone: undefined,
   hour12: undefined,
@@ -123,6 +130,8 @@ function resolveOptions(options = {}) {
   o.chips = normalizeChips(o.chips);
   o.toggles = normalizeToggles(o.toggles);
   o.attach = normalizeAttach(o.attach);
+  o.fileTypes = normalizeFileTypes(o.fileTypes);
+  o.fileMax = Number.isFinite(Number(o.fileMax)) && Number(o.fileMax) >= 0 ? Math.floor(Number(o.fileMax)) : DEFAULTS.fileMax;
   if (!STATES.includes(o.sendState)) o.sendState = null;
   if (typeof o.hour12 !== 'boolean') o.hour12 = undefined;
   o.now = typeof given.now === 'function' ? given.now : () => new Date();
@@ -584,6 +593,7 @@ function normalizeMessage(input) {
     format: FORMATS.includes(m.format) ? m.format : null,
     meta: m.meta && typeof m.meta === 'object' && !Array.isArray(m.meta) ? m.meta : null,
     image: normalizeImage(m.image),
+    file: normalizeFile(m.file),
     pinned: m.pinned === true,
     original: typeof m.original === 'string' && m.original ? clip(m.original, LIMITS.text) : null,
   };
@@ -637,6 +647,87 @@ function normalizeImage(value) {
   return image;
 }
 
+/** The last segment of a URL's path, decoded: the name of the file it points to. */
+function lastSegment(url) {
+  const segment = url.replace(/[?#].*$/, '').split('/').filter(Boolean).pop() || '';
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/**
+ * A file in the bubble: a URL, or `{ name, url?, size?, type? }`. Only http(s) and relative URLs,
+ * like links; with no name, the URL's last segment is the name. A file with no name and no URL
+ * is no file. `size` is in bytes.
+ */
+function normalizeFile(value) {
+  const v = typeof value === 'string' ? { url: value } : value && typeof value === 'object' ? value : null;
+  if (!v) return null;
+  const url = safeUrl(v.url);
+  const plain = (s) => clip(String(s).replace(/[\u0000-\u001f\u007f]/g, ''), LIMITS.fileName).trim();
+  const name = (typeof v.name === 'string' ? plain(v.name) : '') || (url ? plain(lastSegment(url)) : '');
+  if (!name) return null;
+  const file = { name };
+  if (url) file.url = url;
+  if (Number.isSafeInteger(v.size) && v.size >= 0) file.size = v.size;
+  if (typeof v.type === 'string' && /^[a-z][\w.+-]{0,59}\/[a-z0-9][\w.+-]{0,79}$/i.test(v.type)) file.type = v.type.toLowerCase();
+  return file;
+}
+
+/**
+ * The files the + menu's File takes: extensions (`.pdf`) and types (`application/pdf`, `text/*`),
+ * in lower case, each once. Empty takes any file.
+ */
+function normalizeFileTypes(list) {
+  if (!Array.isArray(list)) return [];
+  const ok = (t) => /^\.[a-z0-9][\w.+-]{0,19}$/.test(t) || /^[a-z][\w.+-]{0,59}\/(?:\*|[a-z0-9][\w.+-]{0,79})$/.test(t);
+  return [...new Set(list.filter((t) => typeof t === 'string').map((t) => t.trim().toLowerCase()).filter(ok))].slice(0, LIMITS.fileTypes);
+}
+
+/** Whether `fileTypes` takes a file with this name and type (an empty list takes any). */
+function acceptsFile({ name = '', type = '' } = {}, fileTypes = []) {
+  const list = normalizeFileTypes(fileTypes);
+  if (!list.length) return true;
+  const lower = String(name).toLowerCase();
+  const mime = String(type).toLowerCase();
+  return list.some((t) => (t.startsWith('.') ? lower.endsWith(t) : t.endsWith('/*') ? mime.startsWith(t.slice(0, -1)) : mime === t));
+}
+
+/** A size in bytes the way a person reads it: `512 B`, `240 KB`, `1.2 MB` (the number in the thread's locale). */
+function formatSize(bytes, { locale } = {}) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit === 0 || value >= 10 ? 0 : 1;
+  let number;
+  try {
+    number = new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value);
+  } catch {
+    number = new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
+  }
+  return `${number} ${units[unit]}`;
+}
+
+const SHEETS = ['xlsx', 'xls', 'xlsm', 'ods', 'csv', 'tsv', 'numbers'];
+const DOCS = ['doc', 'docx', 'odt', 'rtf', 'txt', 'md', 'pages'];
+/** What a file is, for its icon: `pdf`, `sheet` (a spreadsheet or a CSV), `doc` (a text document) or `other`. */
+function fileKind({ name = '', type = '' } = {}) {
+  const ext = (String(name).match(/\.([a-z0-9]{1,10})$/i)?.[1] || '').toLowerCase();
+  const mime = String(type).toLowerCase();
+  if (ext === 'pdf' || mime === 'application/pdf') return 'pdf';
+  if (SHEETS.includes(ext) || /spreadsheet|excel|text\/csv/.test(mime)) return 'sheet';
+  if (DOCS.includes(ext) || /wordprocessing|msword|opendocument\.text|^text\/plain/.test(mime)) return 'doc';
+  return 'other';
+}
+
 /** Suggestion chips: strings or `{ label, text?, fill? }`. `fill` puts the text in the box instead of sending it. */
 function normalizeChips(list) {
   if (!Array.isArray(list)) return [];
@@ -681,7 +772,16 @@ const icon = (cls, label, inner) => `<svg class="ct-tick${cls}" viewBox="0 0 24 
 const PLUS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 const CAMERA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l-1.8 2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>';
 const IMAGE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v10.6l3.8-3.8a1 1 0 0 1 1.4 0L13 14.6l1.8-1.8a1 1 0 0 1 1.4 0L19 15.6V5H5zm10.5 1.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>';
-const ATTACH_ICONS = { camera: CAMERA_ICON, image: IMAGE_ICON };
+const CLIP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 6.5v10.1a4.5 4.5 0 0 1-9 0V5.8a3 3 0 0 1 6 0v9.8a1.5 1.5 0 0 1-3 0V6.5H9v9.1a3 3 0 0 0 6 0V5.8a4.5 4.5 0 0 0-9 0v10.8a6 6 0 0 0 12 0V6.5h-1.5z"/></svg>';
+const ATTACH_ICONS = { camera: CAMERA_ICON, image: IMAGE_ICON, file: CLIP_ICON };
+// a sheet of paper with its corner folded, and a mark for what it holds
+const PAPER = 'M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5L13 3.5z';
+const FILE_ICONS = {
+  pdf: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/><path class="ct-filecard-mark" d="M7 12.5h10v1.6H7zm0 3.2h10v1.6H7zm0 3.2h6v1.6H7z"/></svg>`,
+  sheet: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/><path class="ct-filecard-mark" d="M7 12h10v8H7v-8zm1.4 1.4v1.9h3v-1.9h-3zm4.2 0v1.9h3v-1.9h-3zm-4.2 3.3v1.9h3v-1.9h-3zm4.2 0v1.9h3v-1.9h-3z"/></svg>`,
+  doc: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/><path class="ct-filecard-mark" d="M7 12.5h10v1.4H7zm0 2.9h10v1.4H7zm0 2.9h7v1.4H7z"/></svg>`,
+  other: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PAPER}"/></svg>`,
+};
 /** The pictures `image` and a paste take: never SVG (it can carry script) and nothing a canvas cannot draw. */
 const PICTURE_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']);
 const SEND_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20.5l18-8.5L3 3.5v6.6l12 1.9-12 1.9z"/></svg>';
@@ -693,6 +793,31 @@ function ticks(state, strings) {
   if (state === 'sent') return icon('', strings.sent, '<path d="M5 13l4 4 10-11"/>');
   if (state === 'delivered') return icon('', strings.delivered, `<path d="${TICK_PATH}"/>`);
   return icon(' ct-tick--read', strings.read, `<path d="${TICK_PATH}"/>`);
+}
+
+/**
+ * A file's card: its icon, its name and a line with the extension and the size. With a `url`
+ * it is a link that opens the file in a new tab; with none (a file still on its way) it is not.
+ */
+function renderFileCard(input, options) {
+  const o = resolveOptions(options);
+  const file = normalizeFile(input);
+  if (!file) return '';
+  const kind = fileKind(file);
+  const ext = (file.name.match(/\.([a-z0-9]{1,10})$/i)?.[1] || '').toUpperCase();
+  const details = [ext, file.size !== undefined ? formatSize(file.size, o) : ''].filter(Boolean).join(' · ');
+  const inner = `<span class="ct-filecard-icon ct-filecard-icon--${kind}">${FILE_ICONS[kind]}</span><span class="ct-filecard-text"><span class="ct-filecard-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>${details ? `<span class="ct-filecard-meta">${escapeHtml(details)}</span>` : ''}</span>`;
+  return file.url
+    ? `<a class="ct-filecard ct-filecard--${kind}" href="${escapeHtml(file.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+    : `<span class="ct-filecard ct-filecard--${kind}">${inner}</span>`;
+}
+
+/** The file waiting above the box for the next message: its card and a button that takes it away. */
+function renderAttached(file, options) {
+  const o = resolveOptions(options);
+  const card = renderFileCard(file ? { name: file.name, size: file.size, type: file.type } : null, o);
+  if (!card) return '';
+  return `<div class="ct-attached">${card}<button type="button" class="ct-attached-remove" aria-label="${escapeHtml(o.strings.removeFile)}" title="${escapeHtml(o.strings.removeFile)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>`;
 }
 
 const intoLast = (html, extra) => (html.endsWith('</p>') ? `${html.slice(0, -4)}${extra}</p>` : null);
@@ -724,6 +849,7 @@ function renderMessage(input, options) {
   const image = m.image
     ? `<button type="button" class="ct-img" aria-label="${escapeHtml(s.enlarge)}" title="${escapeHtml(s.enlarge)}"><img src="${escapeHtml(m.image.src)}" alt="${escapeHtml(m.image.alt)}"${thumbSize(m.image)} loading="lazy" decoding="async"></button>`
     : '';
+  const file = m.file ? renderFileCard(m.file, o) : '';
   const tag = m.tag || (m.state === 'queued' ? s.queued : '');
   if (tag) body = intoFirst(body, `<span class="ct-tag">${escapeHtml(tag)}</span>`);
 
@@ -737,12 +863,15 @@ function renderMessage(input, options) {
     inner = `<div class="ct-body ct-body--clamped">${body}</div><button type="button" class="ct-more" aria-expanded="false">${escapeHtml(s.more)}</button>${meta}`;
   } else {
     const joined = note ? null : intoLast(body, meta);
-    inner = joined === null ? `<div class="ct-body">${body}</div>${meta}` : `<div class="ct-body">${joined}</div>`;
+    // a file sent with no words: its card, then the time below it
+    const text = body || !file ? `<div class="ct-body">${body}</div>` : '';
+    inner = joined === null ? `${text}${meta}` : `<div class="ct-body">${joined}</div>`;
   }
   const id = m.id !== null ? ` data-id="${escapeHtml(String(m.id))}"` : '';
   const day = m.at ? ` data-day="${dayKey(m.at, o)}"` : '';
   if (image) classes.push('ct-msg--image');
-  return `<div class="${classes.join(' ')}"${id}${day}>${author}${title}${image}${inner}</div>`;
+  if (file) classes.push('ct-msg--file');
+  return `<div class="${classes.join(' ')}"${id}${day}>${author}${title}${image}${file}${inner}</div>`;
 }
 
 const PIN_VIEWS = ['current', 'original', 'source'];
@@ -853,12 +982,13 @@ function renderComposer(options) {
     ? `<div class="ct-toggles">${o.toggles.map((t) => `<label><input type="checkbox" name="${escapeHtml(t.name)}"${t.checked ? ' checked' : ''}> ${escapeHtml(t.label)}</label>`).join('')}</div>`
     : '';
   // the + and its menu; the camera's file input is a phone's own camera (and the way in with no
-  // camera API), the image's is the file picker (a phone's gallery)
+  // camera API), the image's is the file picker (a phone's gallery), the file's takes `fileTypes`
   const attach = o.attach.length
     ? `<button type="button" class="ct-attach" aria-haspopup="menu" aria-expanded="false" aria-label="${escapeHtml(s.attach)}" title="${escapeHtml(s.attach)}">${PLUS_ICON}</button><div class="ct-menu" role="menu" hidden>${o.attach
       .map((a) => `<button type="button" class="ct-menu-item" role="menuitem" data-attach="${a}"><span class="ct-menu-icon ct-menu-icon--${a}">${ATTACH_ICONS[a]}</span>${escapeHtml(s[a])}</button>`).join('')}</div>${o.attach.includes('camera')
       ? '<input type="file" class="ct-file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true" hidden>' : ''}${o.attach.includes('image')
-      ? `<input type="file" class="ct-pick" accept="${PICTURE_TYPES.join(',')}" tabindex="-1" aria-hidden="true" hidden>` : ''}`
+      ? `<input type="file" class="ct-pick" accept="${PICTURE_TYPES.join(',')}" tabindex="-1" aria-hidden="true" hidden>` : ''}${o.attach.includes('file')
+      ? `<input type="file" class="ct-pickfile"${o.fileTypes.length ? ` accept="${escapeHtml(o.fileTypes.join(','))}"` : ''} tabindex="-1" aria-hidden="true" hidden>` : ''}`
     : '';
   // enterkeyhint: a phone's keyboard labels its Enter key "send" when Enter sends
   return `<div class="ct-composer">${chips}<div class="ct-row">${attach}<div class="ct-field"><textarea class="ct-input" rows="1" maxlength="${LIMITS.text}" enterkeyhint="${o.enterSends ? 'send' : 'enter'}" placeholder="${escapeHtml(s.placeholder)}" aria-label="${escapeHtml(s.placeholder)}"></textarea></div><button type="button" class="ct-send" disabled aria-label="${escapeHtml(s.send)}" title="${escapeHtml(s.send)}">${SEND_ICON}</button></div>${toggles}</div>`;
@@ -879,6 +1009,8 @@ function carriedOptions(o) {
   if (o.chips.length) out.chips = o.chips;
   if (o.toggles.length) out.toggles = o.toggles;
   if (o.attach.length) out.attach = o.attach;
+  if (o.fileTypes.length) out.fileTypes = o.fileTypes;
+  if (o.fileMax !== DEFAULTS.fileMax) out.fileMax = o.fileMax;
   const strings = Object.fromEntries(Object.entries(o.strings).filter(([k, v]) => v !== DEFAULT_STRINGS[k]));
   if (Object.keys(strings).length) out.strings = strings;
   return Object.keys(out).length ? JSON.stringify(out) : '';
@@ -937,14 +1069,18 @@ function fragment(html) {
 }
 
 /**
- * The picture a paste brings (a screenshot, a copied image), or null. A paste that also brings
- * text stays text: cells copied from a spreadsheet come with a picture of themselves.
+ * The files a paste brings (a screenshot, a copied image, a file copied in the file manager). A
+ * paste that also brings text stays text: cells copied from a spreadsheet come with a picture of
+ * themselves.
  */
-function pastedPicture(data) {
-  if (!data || String(data.getData?.('text/plain') ?? '').trim()) return null;
+function pastedFiles(data) {
+  if (!data || String(data.getData?.('text/plain') ?? '').trim()) return [];
   const items = [...(data.items ?? [])].filter((item) => item.kind === 'file').map((item) => item.getAsFile()).filter(Boolean);
-  return (items.length ? items : [...(data.files ?? [])]).find((file) => PICTURE_TYPES.includes(file.type)) ?? null;
+  return items.length ? items : [...(data.files ?? [])];
 }
+
+/** Whether a drag carries files from the computer (not text or a link from the page). */
+const carriesFiles = (ev) => [...(ev.dataTransfer?.types ?? [])].includes('Files');
 
 // Motion is short and eased out (quick, then settling softly, so nothing snaps into place at
 // the end), and there is none when the system asks for less.
@@ -1032,6 +1168,7 @@ function createChat(el, options = {}) {
   let sendButton = null;
   let composing = false;
   let composeEnd = null;
+  let pending = null;              // the file waiting above the box for the next message
   let quiet = null;
   const timers = new Set();
   const painted = new WeakMap();   // the typing or waiting node -> the state it shows
@@ -1059,6 +1196,7 @@ function createChat(el, options = {}) {
   const listeners = [
     ['click', onClick], ['keydown', onKeydown], ['input', onInput], ['mousedown', onMouseDown],
     ['compositionstart', onComposition], ['compositionend', onComposition], ['change', onChange], ['paste', onPaste],
+    ['dragover', onDragOver], ['dragleave', onDragLeave], ['drop', onDrop],
   ];
 
   function mount(hydrate) {
@@ -1105,6 +1243,73 @@ function createChat(el, options = {}) {
     m.hidden = true;
     attachButton()?.setAttribute('aria-expanded', 'false');
     if (refocus) attachButton()?.focus();
+  }
+
+  /* ---- a file for the next message: the + menu's File, a drop or a paste ---- */
+  const takesPictures = () => opts.attach.includes('camera') || opts.attach.includes('image');
+  const canSend = () => !!input?.value.trim() || !!pending;
+
+  /** The waiting file's card above the box's row (or none), and Send ready for it. */
+  function drawAttached() {
+    const composer = root?.querySelector('.ct-composer');
+    if (!composer) return;
+    composer.querySelector(':scope > .ct-attached')?.remove();
+    if (pending) composer.querySelector(':scope > .ct-row')?.before(fragment(renderAttached(pending, opts)));
+    if (sendButton) sendButton.disabled = !canSend();
+  }
+
+  /** One short line above the box that says why a file did not come in; the next thing done there takes it away. */
+  function refuse(text) {
+    const composer = root?.querySelector('.ct-composer');
+    if (!composer) return;
+    clearRefusal();
+    const before = composer.querySelector(':scope > .ct-attached, :scope > .ct-row');
+    composer.insertBefore(fragment(`<p class="ct-refused" role="alert">${escapeHtml(text)}</p>`), before);
+  }
+  const clearRefusal = () => root?.querySelector('.ct-composer > .ct-refused')?.remove();
+
+  /** A file for the next message: it waits on a card above the box (one at a time), or is refused by type or size. */
+  function attachFile(file) {
+    clearRefusal();
+    if (!file || opts.mode !== 'chat' || !root?.querySelector('.ct-composer')) return false;
+    const s = opts.strings;
+    if (!acceptsFile(file, opts.fileTypes)) {
+      refuse(fill(s.fileRefused, { name: file.name }));
+      return false;
+    }
+    if (opts.fileMax && file.size > opts.fileMax) {
+      refuse(fill(s.fileTooBig, { name: file.name, max: formatSize(opts.fileMax, opts) }));
+      return false;
+    }
+    pending = file;
+    drawAttached();
+    input?.focus();
+    return true;
+  }
+
+  function dropAttached() {
+    pending = null;
+    drawAttached();
+  }
+
+  function openFilePicker() {
+    const picker = root?.querySelector('.ct-pickfile');
+    if (!picker) return;
+    picker.value = '';
+    picker.click();
+  }
+
+  /**
+   * Files dropped on the thread or pasted into the box: a picture goes to the photo's preview when
+   * the + takes pictures (camera or image); otherwise the first file waits for the next message
+   * when it takes files. Anything else is left alone.
+   */
+  function bring(files) {
+    const picture = takesPictures() ? files.find((f) => PICTURE_TYPES.includes(f.type)) : null;
+    if (picture) camera.fromFile(picture, 'paste');
+    else if (opts.attach.includes('file') && files.length) attachFile(files[0]);
+    else return false;
+    return true;
   }
 
   /* ---- the camera: live video on a computer, the phone's own camera through the file input ---- */
@@ -1392,7 +1597,7 @@ function createChat(el, options = {}) {
     input.style.height = `${Math.min(full, max)}px`;
     input.style.overflowY = full > max + 1 ? 'auto' : 'hidden';
     field.style.removeProperty('min-height');
-    if (sendButton) sendButton.disabled = !input.value.trim();
+    if (sendButton) sendButton.disabled = !canSend();
   }
 
   /**
@@ -1633,20 +1838,32 @@ function createChat(el, options = {}) {
     return values;
   }
 
-  /** Sends the box's text, or `raw`; with `photo` (a Blob), `raw` is its caption and may be empty. */
-  async function send(raw, { photo = null, preview = null } = {}) {
-    const fromBox = raw === undefined && !photo;
+  /**
+   * Sends the box's text (with the file waiting above it), or `raw`; with `photo` (a Blob), `raw`
+   * is its caption and may be empty; with `file` (a File), `raw` goes with it and may be empty.
+   */
+  async function send(raw, { photo = null, preview = null, file = null } = {}) {
+    const fromBox = raw === undefined && !photo && !file;
+    const attached = photo ? null : file || (fromBox ? pending : null);
     const value = String(fromBox ? input?.value ?? '' : raw ?? '').replace(/\s+$/, '').replace(/^\n+/, '');
-    if ((!value.trim() && !photo) || opts.mode !== 'chat') return null;
+    if ((!value.trim() && !photo && !attached) || opts.mode !== 'chat') return null;
     const toggles = readToggles();
     const hasToggles = Object.keys(toggles).length > 0;
     const text = photo ? `📷 ${value.trim() || opts.strings.photo}` : value;
     const draft = { from: 'me', text, at: opts.now().toISOString() };
     if (opts.sendState) draft.state = opts.sendState;
-    if (hasToggles || photo) draft.meta = { ...(hasToggles ? { toggles } : {}), ...(photo ? { photo: { type: photo.type, size: photo.size } } : {}) };
-    // the box empties before anything is awaited, so a second Enter finds nothing to send
+    const sent = attached ? { name: attached.name, type: attached.type, size: attached.size } : null;
+    if (sent) draft.file = sent;
+    if (hasToggles || photo || sent) {
+      draft.meta = { ...(hasToggles ? { toggles } : {}), ...(photo ? { photo: { type: photo.type, size: photo.size } } : {}), ...(sent ? { file: sent } : {}) };
+    }
+    // the box (and the file waiting above it) empties before anything is awaited, so a second Enter finds nothing to send
     if (fromBox) {
       input.value = '';
+      if (attached) {
+        pending = null;
+        drawAttached();
+      }
       grow();
     }
     // the photo just taken shows in the bubble at once; it stays on this page and never goes to the store
@@ -1659,6 +1876,7 @@ function createChat(el, options = {}) {
       if (opts.store) saved = await opts.store.send(draft);
       const info = { toggles, message: saved || draft, chat: api };
       if (photo) Object.assign(info, { photo, caption: value.trim() });
+      if (attached) Object.assign(info, { file: attached, caption: value.trim() });
       const answer = await given.onSend?.(text, info);
       if (!saved && answer && typeof answer === 'object') saved = answer;
     } catch (err) {
@@ -1781,6 +1999,7 @@ function createChat(el, options = {}) {
   }
 
   function onClick(ev) {
+    clearRefusal();
     const button = ev.target.closest?.('button');
     if (!button || !root.contains(button) || button.closest('.ct-cam')) return;
     const is = (cls) => button.classList.contains(cls);
@@ -1791,6 +2010,10 @@ function createChat(el, options = {}) {
       closeMenu();
       if (button.dataset.attach === 'camera') camera.open();
       else if (button.dataset.attach === 'image') camera.pickImage();
+      else if (button.dataset.attach === 'file') openFilePicker();
+    } else if (is('ct-attached-remove')) {
+      dropAttached();
+      input?.focus();
     } else if (is('ct-send')) {
       send();
       // pressed from the keyboard, the button is now disabled: the focus goes back to the box
@@ -1892,19 +2115,43 @@ function createChat(el, options = {}) {
   function onChange(ev) {
     if (ev.target.classList?.contains('ct-file')) camera.fromFile(ev.target.files?.[0], 'phone');
     else if (ev.target.classList?.contains('ct-pick')) camera.fromFile(ev.target.files?.[0], 'image');
+    else if (ev.target.classList?.contains('ct-pickfile')) attachFile(ev.target.files?.[0]);
   }
 
-  /** An image pasted into the box opens the photo's preview, when the + offers anything (`attach`). */
+  /**
+   * An image pasted into the box opens the photo's preview, when the + offers anything (`attach`)
+   * that takes pictures; with `file`, another file pasted (one copied in the file manager) waits
+   * for the next message.
+   */
   function onPaste(ev) {
     if (ev.target !== input || !opts.attach.length || opts.mode !== 'chat') return;
-    const picture = pastedPicture(ev.clipboardData);
-    if (!picture) return;
+    if (bring(pastedFiles(ev.clipboardData))) ev.preventDefault();
+  }
+
+  /* A file dragged over the thread: the thread shows it can take it, and takes it on the drop. */
+  function onDragOver(ev) {
+    if (!opts.attach.length || opts.mode !== 'chat' || !carriesFiles(ev)) return;
     ev.preventDefault();
-    camera.fromFile(picture, 'paste');
+    ev.dataTransfer.dropEffect = 'copy';
+    root.classList.add('ct-dropping');
+  }
+
+  function onDragLeave(ev) {
+    if (!root.contains(ev.relatedTarget)) root.classList.remove('ct-dropping');
+  }
+
+  function onDrop(ev) {
+    root.classList.remove('ct-dropping');
+    if (!opts.attach.length || opts.mode !== 'chat' || !carriesFiles(ev)) return;
+    // the browser would open the file in place of the page
+    ev.preventDefault();
+    bring([...(ev.dataTransfer.files ?? [])]);
   }
 
   function onInput(ev) {
-    if (ev.target === input) grow();
+    if (ev.target !== input) return;
+    grow();
+    clearRefusal();
   }
 
   const api = {
@@ -1973,12 +2220,19 @@ function createChat(el, options = {}) {
       }
       return messages;
     },
-    /** Sends a text as if it had been typed in the box; `{ photo }` (a Blob) sends a photo with `value` as its caption. */
+    /**
+     * Sends a text as if it had been typed in the box; `{ photo }` (a Blob) sends a photo with `value`
+     * as its caption, `{ file }` (a File) a file with `value` beside it.
+     */
     send: (value, extra) => send(value, extra),
     /** Opens the camera, as the + menu's Camera does (only with `attach: ['camera']`). */
     openCamera() { if (root?.querySelector('.ct-file')) camera.open(); },
     /** Opens the file picker, as the + menu's Image does (only with `attach: ['image']`). */
     pickImage() { if (root?.querySelector('.ct-pick')) camera.pickImage(); },
+    /** Opens the file picker, as the + menu's File does (only with `attach: ['file']`). */
+    pickFile() { openFilePicker(); },
+    /** The file waiting above the box for the next message (a File), or null. */
+    get attached() { return pending; },
     /** New options. The text being typed, the toggles' boxes and the focus in the box are kept. */
     configure(next = {}) {
       const draft = input?.value ?? '';
@@ -1994,6 +2248,9 @@ function createChat(el, options = {}) {
         input.value = draft;
         grow();
       }
+      // the waiting file stays while the + still takes files
+      if (pending && opts.attach.includes('file') && opts.mode === 'chat') drawAttached();
+      else pending = null;
       if (focused) input?.focus();
     },
     focus() { input?.focus(); },
@@ -2003,6 +2260,7 @@ function createChat(el, options = {}) {
     /** Takes the thread out of the page (only the thread: what else is in `el` stays). */
     destroy() {
       unmount();
+      pending = null;
       for (const t of timers) clearTimeout(t);
       timers.clear();
       if (root === el) el.replaceChildren();
@@ -2030,7 +2288,7 @@ function restStore(url, { headers = {}, fetch: doFetch = (...args) => globalThis
   return {
     load: () => call('GET', ''),
     // the server decides who wrote it: whatever comes through the handler is `from: 'me'`
-    send: (draft) => call('POST', '', { text: draft.text, state: draft.state ?? undefined, meta: draft.meta ?? undefined }),
+    send: (draft) => call('POST', '', { text: draft.text, state: draft.state ?? undefined, meta: draft.meta ?? undefined, file: draft.file ?? undefined }),
     remove: (id) => call('PATCH', `/${encodeURIComponent(id)}`, { removed: true }),
   };
 }
@@ -2820,5 +3078,5 @@ function createThreads(el, options = {}) {
   return api;
 }
 
-global.ChatThread = { createChat, restStore, memoryStore, localStore, LIMITS, STATES, FORMATS, MODES, KINDS, DEFAULT_STRINGS, ATTACH, DEFAULTS, resolveOptions, safeUrl, escapeHtml, linkify, renderMarkdown, renderWhatsApp, renderPlain, formatText, normalizeAt, dayKey, formatTime, dayLabel, normalizeMessage, keepOriginal, reviseMessage, pinnedOf, normalizeChips, normalizeToggles, normalizeAttach, isLong, authorTone, fill, PICTURE_TYPES, renderMessage, renderPinned, renderDay, renderTyping, renderWaiting, renderList, renderComposer, renderThread, THREAD_STRINGS, THREAD_MODES, threadTitle, THREAD_HEADERS, createThreads };
+global.ChatThread = { createChat, restStore, memoryStore, localStore, LIMITS, STATES, FORMATS, MODES, KINDS, DEFAULT_STRINGS, ATTACH, DEFAULTS, resolveOptions, safeUrl, escapeHtml, linkify, renderMarkdown, renderWhatsApp, renderPlain, formatText, normalizeAt, dayKey, formatTime, dayLabel, normalizeMessage, keepOriginal, reviseMessage, pinnedOf, normalizeFile, normalizeFileTypes, acceptsFile, formatSize, fileKind, normalizeChips, normalizeToggles, normalizeAttach, isLong, authorTone, fill, PICTURE_TYPES, renderFileCard, renderAttached, renderMessage, renderPinned, renderDay, renderTyping, renderWaiting, renderList, renderComposer, renderThread, THREAD_STRINGS, THREAD_MODES, threadTitle, THREAD_HEADERS, createThreads };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -156,6 +156,43 @@ async function withServer(fn) {
   }
 }
 
+test('file: a message may be only a file; the app fills its URL in later; the browser sends no URL; older tables get the column', async () => {
+  const store = createSqliteStore(new DatabaseSync(':memory:'), { now: clock() });
+  const sent = store.add('t', { from: 'me', file: { name: 'statement.pdf', size: 2048, type: 'application/pdf' } });
+  assert.deepEqual([sent.text, sent.file], ['', { name: 'statement.pdf', size: 2048, type: 'application/pdf' }]);
+  const kept = store.update('t', sent.id, { file: { name: 'statement.pdf', url: '/files/1', size: 2048, type: 'application/pdf' } });
+  assert.deepEqual(kept.file, { name: 'statement.pdf', url: '/files/1', size: 2048, type: 'application/pdf' });
+  assert.deepEqual(store.load('t').messages[0].file, kept.file);
+  assert.equal(store.add('t', { text: 'with a URL only', file: '/files/Q3%20report.xlsx' }).file.name, 'Q3 report.xlsx');
+  assert.equal(store.add('t', { text: 'no file' }).file, null);
+  assert.equal(store.update('t', sent.id, { file: null }).file, null);
+  assert.throws(() => store.add('t', { file: { url: 'javascript:alert(1)' } }), /file must be/);
+  assert.throws(() => store.add('t', {}), /a message needs a text/);
+  assert.match(renderThread(store.load('t').messages, { timeZone: 'UTC' }), /<a class="ct-filecard ct-filecard--sheet" href="\/files\/Q3%20report\.xlsx"/);
+
+  await withServer(async ({ store: served, base }) => {
+    const rest = restStore(`${base}/api/chat/t`);
+    const posted = await rest.send({ text: '', file: { name: 'a.pdf', size: 10, type: 'application/pdf', url: 'https://elsewhere.test/a.pdf' } });
+    assert.deepEqual([posted.from, posted.text, posted.file], ['me', '', { name: 'a.pdf', size: 10, type: 'application/pdf' }], 'where the file lives is for the app to say');
+    assert.equal(served.load('t').messages[0].file.url, undefined);
+    await assert.rejects(rest.send({ text: '' }), /a message needs a text/);
+  });
+
+  // a table from before 0.13.0 gets the column
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, thread TEXT NOT NULL, side TEXT NOT NULL DEFAULT 'other',
+    author TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', tag TEXT NOT NULL DEFAULT '',
+    state TEXT, alert INTEGER NOT NULL DEFAULT 0, format TEXT, meta TEXT, kind TEXT NOT NULL DEFAULT 'bubble', pinned INTEGER NOT NULL DEFAULT 0,
+    original TEXT, at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, removed_at TEXT)`);
+  db.exec(`INSERT INTO chat_messages (thread, text, at, created_at, updated_at) VALUES ('t', 'from 0.12.1', '2026-11-13T10:00:00.000Z', 'x', 'x')`);
+  const old = createSqliteStore(db);
+  assert.equal(old.load('t').messages[0].file, null);
+  const id = old.load('t').messages[0].id;
+  assert.equal(old.update('t', id, { file: '/f/a.csv' }).file.name, 'a.csv');
+  db.exec(`UPDATE chat_messages SET file = '{oops' WHERE id = ${id}`);
+  assert.equal(createSqliteStore(db).load('t').messages[0].file, null, 'an unreadable file is no file, not a broken thread');
+});
+
 test('restStore against the HTTP handler: the browser always writes as me', async () => {
   await withServer(async ({ store, base }) => {
     const rest = restStore(`${base}/api/chat/support`);
