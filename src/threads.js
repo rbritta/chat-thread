@@ -17,7 +17,9 @@
  * open, a box at the bottom starts a new thread. `newThreads: false` leaves all three out, for
  * an app that shows threads the person cannot start (one question in a side panel, a history).
  * `resize: true` puts a grip under each open thread: pulling it down shows more of that
- * conversation (the earlier messages come in above), pushing it up less.
+ * conversation (the earlier messages come in above), pushing it up less. `lock: true` puts a
+ * padlock beside Resolve: a locked thread still takes messages, but it is not resolved until
+ * the red padlock that took Resolve's place unlocks it.
  *
  * Two headers ship: `conversation` (the default: avatars, title, who and when, for people
  * talking to people, with or without an AI in between) and `questions` (a numbered badge
@@ -38,6 +40,9 @@ export const THREAD_STRINGS = Object.freeze({
   messages: '{count} messages',
   resolve: 'Resolve',
   reopen: 'Reopen',
+  lock: 'Lock: the thread cannot be resolved until you unlock it',
+  unlock: 'Locked: unlock to resolve it',
+  locked: 'Locked',
   rename: 'Rename',
   you: 'You',
   untitled: 'Untitled',
@@ -66,6 +71,8 @@ const ICONS = {
   reopen: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.8v2.6h2.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   rename: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5-7.4 7.4-3 .5.5-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   branch: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14.5V9M8 9L3.6 3.8M8 9l4.4-5.2M3.4 7V3.6h3.4M12.6 7V3.6H9.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  lock: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7.2" width="9" height="6.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 7.2V5.1a2.4 2.4 0 0 1 4.6-.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  locked: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7.2" width="9" height="6.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.6 7.2V5.1a2.4 2.4 0 0 1 4.8 0v2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   chevron: '<svg class="ct-th-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
@@ -125,6 +132,8 @@ const near = (list) => !list || list.scrollHeight - list.scrollTop - list.client
 /** The shortest a list gets from the grip (or all of it, when it is shorter). */
 const MIN_LIST = 80;
 /** The list's height someone chose with the grip, in px, or 0 for the usual one (`--ct-th-list-height`). */
+/** Locked and still open: Resolve gives way to the red padlock, and resolve() refuses it. */
+const isLocked = (t) => t.status !== 'resolved' && t.locked === true;
 const heightOf = (t) => {
   const h = Math.round(Number(t?.height));
   return h > 0 ? h : 0;
@@ -137,8 +146,9 @@ const heightOf = (t) => {
  * of the last messages a thread shows before "Show N earlier"; 2, 0 shows all), `newThreads`
  * (false: no Branch button, no Ctrl+Shift+Enter, no box at the bottom), `rename` (false: no
  * pencil), `resize` (true: a grip under each open thread sets the height of its list, kept in the
- * thread's `height`), and the callbacks `onSend(id, text, info)`, `onNewThread(text, parentId)`
- * (returns the new thread, or a promise of it), `onResolve(id)`, `onReopen(id)`,
+ * thread's `height`), `lock` (true: a padlock beside Resolve locks the thread, and the red one
+ * unlocks it), and the callbacks `onSend(id, text, info)`, `onNewThread(text, parentId)`
+ * (returns the new thread, or a promise of it), `onResolve(id)`, `onReopen(id)`, `onLock(id)`, `onUnlock(id)`,
  * `onRename(id, title)`, `onResize(id, height)` (0: the usual height again), `onError(err)`.
  */
 export function createThreads(el, options = {}) {
@@ -148,6 +158,7 @@ export function createThreads(el, options = {}) {
   const canStart = o.newThreads !== false;
   const canRename = o.rename !== false;
   const canResize = o.resize === true;
+  const canLock = o.lock === true;
   const s = { ...THREAD_STRINGS, ...o.strings };
   const chatOpts = { autoScroll: false, ...o.chat, theme: o.theme };
   const report = o.onError || ((err) => console.error('[chat-thread]', err));
@@ -202,13 +213,18 @@ export function createThreads(el, options = {}) {
   function draw(x) {
     const t = x.t;
     const resolved = t.status === 'resolved';
+    const locked = isLocked(t);
     t.lastAt = (t.messages || [])[(t.messages || []).length - 1]?.at || t.at;
-    x.el.className = `ct-th${resolved ? ' ct-th--resolved' : ''}${x.open ? ' ct-th--open' : ''}${active === x ? ' ct-th--active' : ''}`;
+    x.el.className = `ct-th${resolved ? ' ct-th--resolved' : ''}${locked ? ' ct-th--locked' : ''}${x.open ? ' ct-th--open' : ''}${active === x ? ' ct-th--active' : ''}`;
     x.el.dataset.tone = resolved ? 'ok' : t.tone || 'idle';
     x.toggle.innerHTML = drawHeader(t);
     x.toggle.setAttribute('aria-expanded', String(x.open));
     const act = (label, cls, icon) => `<button type="button" class="ct-th-ic ${cls}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${icon}</button>`;
-    x.acts.innerHTML = (canRename ? act(s.rename, 'ct-th-rename', ICONS.rename) : '') + (resolved ? act(s.reopen, 'ct-th-reopen', ICONS.reopen) : act(s.resolve, 'ct-th-resolve', ICONS.resolve)) + ICONS.chevron;
+    /* a locked thread shows the red padlock where Resolve was: it unlocks with `lock: true`, and only says so without */
+    const state = resolved ? act(s.reopen, 'ct-th-reopen', ICONS.reopen)
+      : locked ? (canLock ? act(s.unlock, 'ct-th-unlock', ICONS.locked) : `<span class="ct-th-ic ct-th-unlock ct-th-unlock--off" role="img" aria-label="${escapeHtml(s.locked)}" title="${escapeHtml(s.locked)}">${ICONS.locked}</span>`)
+      : (canLock ? act(s.lock, 'ct-th-lock', ICONS.lock) : '') + act(s.resolve, 'ct-th-resolve', ICONS.resolve);
+    x.acts.innerHTML = (canRename ? act(s.rename, 'ct-th-rename', ICONS.rename) : '') + state + ICONS.chevron;
     // the pinned message reads "Final" once the thread is resolved
     if (x.resolved !== resolved) {
       x.resolved = resolved;
@@ -515,7 +531,7 @@ export function createThreads(el, options = {}) {
     if (!x || !x.head.contains(target)) return;
     if (canRename && target.closest('.ct-th-rename')) return rename(x);
     if (target.closest('.ct-th-resolve')) {
-      api.resolve(x.t.id);
+      if (!api.resolve(x.t.id)) return;
       try { o.onResolve?.(x.t.id); } catch (err) { report(err); }
       return;
     }
@@ -524,12 +540,32 @@ export function createThreads(el, options = {}) {
       try { o.onReopen?.(x.t.id); } catch (err) { report(err); }
       return;
     }
+    if (canLock && target.closest('.ct-th-lock')) {
+      api.lock(x.t.id);
+      try { o.onLock?.(x.t.id); } catch (err) { report(err); }
+      // the other padlock, or this one again when onLock undid the lock
+      x.acts.querySelector('.ct-th-lock, .ct-th-unlock')?.focus();
+      return;
+    }
+    if (canLock && target.closest('.ct-th-unlock')) {
+      api.unlock(x.t.id);
+      try { o.onUnlock?.(x.t.id); } catch (err) { report(err); }
+      x.acts.querySelector('.ct-th-lock, .ct-th-unlock')?.focus();
+      return;
+    }
+    if (target.closest('.ct-th-unlock--off')) return;
     if (target.closest('.ct-th-rename-input')) return;
     x.open = !x.open;
     activate(x.open ? x : active === x ? null : active);
     draw(x);
     if (x.open) bottom(x);
   });
+  // a locked thread's reply buttons send nothing until it is unlocked (a fill: one still fills the box, since the thread
+  // takes messages); a key on the button clicks too, so this catches both
+  el.addEventListener('click', (ev) => {
+    const chip = ev.target.closest?.('.ct-reply:not([data-fill])');
+    if (chip && chip.closest('.ct-th--locked')) { ev.preventDefault(); ev.stopPropagation(); }
+  }, true);
   el.addEventListener('mousedown', (ev) => {
     // the grip takes no focus from a press: focus would make its thread the active one, and the box showing up there moves the grip
     if (ev.target.closest('.ct-th-branch, .ct-th-grip')) ev.preventDefault();
@@ -666,14 +702,25 @@ export function createThreads(el, options = {}) {
       count();
     },
     rename(id, title, by = s.you, ai = false) { api.upsert({ id: need(id).t.id, title, titleBy: by, titleByAI: !!ai }); },
+    /** Resolves the thread and returns true; a locked one is refused (false, nothing changes) until it is unlocked. */
     resolve(id, by = null) {
       const x = need(id);
+      if (isLocked(x.t)) return false;
       x.open = false;
       api.upsert({ id, status: 'resolved', resolvedBy: by, resolvedAt: new Date().toISOString(), tone: 'ok' });
       if (active === x) activate(null);
       draw(x);
+      return true;
     },
     reopen(id) { need(id); api.upsert({ id, status: 'open', resolvedBy: null, resolvedAt: null, tone: 'wait', label: '' }); },
+    /** Locks the thread and returns true: it still takes messages, but Resolve gives way to the red padlock until
+     * `unlock`. A resolved thread is not locked (false): reopen it first. */
+    lock(id) {
+      if (need(id).t.status === 'resolved') return false;
+      api.upsert({ id, locked: true });
+      return true;
+    },
+    unlock(id) { need(id); api.upsert({ id, locked: false }); },
     open(id) {
       const x = need(id);
       x.open = true;

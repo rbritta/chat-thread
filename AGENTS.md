@@ -66,11 +66,12 @@ export function Transcript({ messages }) {
 
 ## Threads in an app
 
-- One app thread (an issue, a question, a subject) is one entry of `threads`; map it in one small function, like messages: `{ id, n?, title?, titleBy?, titleByAI?, at, status: "open" | "resolved", resolvedBy?, tone: "wait" | "busy" | "idle", label?, activity?, origin?, parent?, height?, participants: [{ name }], messages }`.
+- One app thread (an issue, a question, a subject) is one entry of `threads`; map it in one small function, like messages: `{ id, n?, title?, titleBy?, titleByAI?, at, status: "open" | "resolved", resolvedBy?, locked?, tone: "wait" | "busy" | "idle", label?, activity?, origin?, parent?, height?, participants: [{ name }], messages }`.
 - Keep the thread list in step with `upsert(patch)` (it adds what is new and changes only the fields given; `messages` replaces the list through the chat's `update`), `append` for one message, `resolve`/`reopen` when the other side decides. Do not redraw the container on a poll: that loses the focus and the text being typed.
 - `onNewThread(text, parentId)` must return the new thread (or a promise of it). It is called from the bottom box (`parentId` null) and from Branch.
 - A screen that shows threads the person answers but cannot start (one question of a session in a side panel) passes `newThreads: false`: no Branch, no Ctrl+Shift+Enter, no bottom box. `rename: false` drops the pencil when the app owns the title. Both are read once, at `createThreads`.
 - Use `mode: "questions"` when the other side is an AI session with numbered questions; `conversation` everywhere else.
+- A thread the person must decide alone (an authorization, a post only they make) can be locked: pass `lock: true` for the padlock, keep `locked` with the app's data through `onLock(id)`/`onUnlock(id)`, and give it back in `threads` or `upsert`. Locked, it still takes messages, Resolve is not offered, `resolve(id)` returns `false` and its `reply:` buttons send nothing; let the app's server refuse the other side's resolve as well, since the thread only guards its own screen. Like `height`, send `locked` in a poll's patch only when the server's value changed, or a click still being saved loses to the old value.
 - `resize: true` gives each open thread a grip that sets the height of its list (the thread's `height`, px). Keep what `onResize(id, height)` reports (per device: `localStorage`) and pass it back as `height` in `threads` or `upsert`; 0 is the usual height. Do not send `height` in the patches of a poll, or a drag in progress loses to it.
 
 ## Shapes

@@ -785,6 +785,9 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
   --ct-th-earlier: #c4bdff;
   --ct-th-earlier-border: #4b4390;
   --ct-th-ai-soft: rgba(163, 113, 247, .12);
+  --ct-th-lock: #d1495b;
+  --ct-th-lock-soft: rgba(209, 73, 91, .1);
+  --ct-th-lock-hover: rgba(209, 73, 91, .18);
   --ct-th-av-1: #2f81f7;
   --ct-th-av-2: #9e6a03;
   --ct-th-av-3: #8957e5;
@@ -824,6 +827,14 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
 .ct-th-ic { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; border: 0; padding: 0; background: none; color: var(--ct-th-muted); cursor: pointer; }
 .ct-th-ic:hover { color: var(--ct-th-text); background: var(--ct-th-hover); }
 .ct-th-ic svg { width: 17px; height: 17px; }
+/* the lock: a plain padlock beside Resolve; locked, a red one with a thin red frame on a light red wash takes Resolve's place */
+.ct-th-lock:hover { color: var(--ct-th-lock); }
+.ct-th-unlock { color: var(--ct-th-lock); background: var(--ct-th-lock-soft); box-shadow: inset 0 0 0 1px var(--ct-th-lock); }
+.ct-th-unlock:hover { color: var(--ct-th-lock); background: var(--ct-th-lock-hover); }
+.ct-th-unlock--off { cursor: default; }
+.ct-th-unlock--off:hover { background: var(--ct-th-lock-soft); }
+/* a locked thread's reply buttons send nothing until the unlock (threads.js stops the click); fill: ones still fill the box */
+.ct-th--locked .ct-reply:not(.ct-reply--off):not([data-fill]) { opacity: .5; cursor: default; }
 .ct-th-chev { width: 18px; height: 18px; color: var(--ct-th-muted); margin-left: 2px; transition: transform .18s cubic-bezier(.2, 0, 0, 1); }
 .ct-th--open .ct-th-chev { transform: rotate(180deg); }
 .ct-th-rename-input {
@@ -929,6 +940,9 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
   --ct-th-earlier: #5847d4;
   --ct-th-earlier-border: #b3a8f5;
   --ct-th-ai-soft: rgba(130, 80, 223, .1);
+  --ct-th-lock: #cf222e;
+  --ct-th-lock-soft: rgba(207, 34, 46, .08);
+  --ct-th-lock-hover: rgba(207, 34, 46, .14);
 }
 @media (prefers-color-scheme: light) {
   :where(:root:not([data-theme="dark"])) .ct-threads--auto {
@@ -949,6 +963,9 @@ button.ct-chip--icon.ct-reply:hover { border-color: currentColor; }
     --ct-th-earlier: #5847d4;
     --ct-th-earlier-border: #b3a8f5;
     --ct-th-ai-soft: rgba(130, 80, 223, .1);
+    --ct-th-lock: #cf222e;
+    --ct-th-lock-soft: rgba(207, 34, 46, .08);
+    --ct-th-lock-hover: rgba(207, 34, 46, .14);
   }
 }
 

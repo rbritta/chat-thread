@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-09
+
+### Added
+
+- Lock a thread: `lock: true` puts a padlock beside Resolve. Locked, the thread still takes messages from either side, but Resolve gives way to a red padlock with a thin red frame on a light red wash, which unlocks it; the focus follows to the other padlock. The thread's `locked` field, `lock(id)` and `unlock(id)` set it from code, and `onLock(id)` / `onUnlock(id)` report the clicks. New strings: `lock`, `unlock`, `locked`; new colors: `--ct-th-lock`, `--ct-th-lock-soft`, `--ct-th-lock-hover`.
+- A locked thread is not resolved: `resolve(id)` refuses it, returning `false` and changing nothing until it is unlocked (and `true` when it resolves), and its `reply:` buttons send nothing (a `fill:` one still fills the box). Only an open thread is locked: `lock(id)` returns `false` on a resolved one. Without `lock: true`, a locked thread shows the red padlock with nothing to click.
+- Demo: the Questions threads have the padlock.
+
 ## [0.13.0] - 2026-12-05
 
 ### Added
@@ -217,7 +225,8 @@ First release, extracted from six apps that each drew their own conversation: tw
 - `memoryStore`, `localStore`, `restStore`, the SQLite store and the HTTP handler for Node.
 - `dist/` builds for a script tag (`window.ChatThread`) and for import (`chat-thread.mjs`). CSP-safe markup.
 
-[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/rbritta/chat-thread/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/rbritta/chat-thread/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/rbritta/chat-thread/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/rbritta/chat-thread/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/rbritta/chat-thread/compare/v0.11.0...v0.12.0

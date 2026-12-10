@@ -311,11 +311,12 @@ box.rename('t2', 'Hosting charged twice', 'Assistant', true);       // an AI's t
 - **Headers:** `mode: 'conversation'` (the default: avatars, title, who, how many, when, for people with or without an AI in between) or `mode: 'questions'` (a badge `Qn` colored by the state, with `n` and `origin`, for AI sessions). `header: (thread, { strings, preview, when, escapeHtml, headers }) => html` draws your own; call `headers.conversation(thread, ctx)` inside it to start from the default.
 - **Words:** `strings` over `THREAD_STRINGS`; the threads' own messages use `chat.strings`.
 - **Colors:** `--ct-th-*` custom properties on the container, with the same `theme` (`dark`, `light`, `auto`) as the thread.
+- **Lock:** `lock: true` puts a padlock beside Resolve. A locked thread (the padlock, `lock(id)`, or `locked: true` in `threads` and `upsert`) still takes messages, from either side, but Resolve gives way to a red padlock with a thin red frame on a light red wash, which unlocks it; `onLock(id)` and `onUnlock(id)` report the clicks. Until it is unlocked, `resolve(id)` refuses it (returns `false` and changes nothing) and its `reply:` buttons send nothing (a `fill:` one still fills the box). Only an open thread is locked: `lock(id)` returns `false` on a resolved one. Without `lock: true` a locked thread shows the red padlock and nothing to click. Colors: `--ct-th-lock`, `--ct-th-lock-soft`, `--ct-th-lock-hover`.
 
 - **Long threads:** each shows its last `latest` messages (2 by default; `0` shows all) with "Show N earlier messages" above them.
 - **Height of each thread:** `resize: true` puts a grip under every open thread. Pulled down, its list grows and the earlier messages come in above, the latest kept at the bottom; pushed up, it shrinks (80 px at least); it never grows past its messages. On the focused grip, ↓ and ↑ move it by 40 px (120 with Shift), Home and End go to the shortest and to all of it; a double-click gives back the usual height (`--ct-th-list-height`). The height is the thread's `height` (px, 0 for the usual): `onResize(id, height)` reports it, and giving it back in `threads` or `upsert` (from `localStorage`, say) restores it, with the whole conversation in it rather than only the latest messages.
 
-The controller also has `threads()`, `get(id)`, `chat(id)` (that thread's createChat controller), `remove`, `reopen`, `open`, `close`, `updateMessage(id, messageId, patch)`, `setMode`, `setHeader`, `active` and `destroy`.
+The controller also has `threads()`, `get(id)`, `chat(id)` (that thread's createChat controller), `remove`, `reopen`, `lock`, `unlock`, `open`, `close`, `updateMessage(id, messageId, patch)`, `setMode`, `setHeader`, `active` and `destroy`.
 
 ## Themes
 

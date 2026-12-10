@@ -441,3 +441,126 @@ test('resize: true puts a grip under an open thread: dragged, keyed or given, it
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('lock: the red padlock takes the place of Resolve until it is unlocked, and resolve() refuses it', async (t) => {
+  if (!browser) return t.skip(skip);
+  const { p, ctx, errors } = await page();
+  const q2 = p.locator(`${session} .ct-th`).last();
+  const focused = () => p.evaluate(() => [...(document.activeElement?.classList || [])].find((c) => c === 'ct-th-lock' || c === 'ct-th-unlock') || '');
+  assert.equal(await p.locator(`${team} .ct-th-lock`).count(), 0, 'no padlock without lock: true');
+  await q2.locator('.ct-th-lock').click();
+  assert.match(await q2.getAttribute('class'), /ct-th--locked/);
+  assert.equal(await q2.locator('.ct-th-resolve').count(), 0, 'no Resolve while locked');
+  assert.equal(await q2.locator('.ct-th-unlock').getAttribute('aria-label'), 'Locked: unlock to resolve it');
+  assert.equal(await focused(), 'ct-th-unlock', 'the focus moves to the red padlock');
+  const look = await q2.locator('.ct-th-unlock').evaluate((b) => [getComputedStyle(b).color, getComputedStyle(b).boxShadow]);
+  assert.equal(look[0], 'rgb(209, 73, 91)', 'red on the dark theme');
+  assert.match(look[1], /inset/, 'the thin red frame');
+  // from outside: resolve() refuses it, a message keeps it locked
+  const kept = await p.evaluate(() => {
+    const box = window.demoThreads.session;
+    const r = box.resolve('q2');
+    box.append('q2', { from: 'other', author: 'Session 2', text: 'Still here.', at: new Date().toISOString() });
+    return [r, box.get('q2').status === 'resolved', box.get('q2').locked];
+  });
+  assert.deepEqual(kept, [false, false, true]);
+  await q2.locator('.ct-th-unlock').click();
+  assert.doesNotMatch(await q2.getAttribute('class'), /ct-th--locked/);
+  assert.equal(await q2.locator('.ct-th-resolve').count(), 1, 'Resolve is back');
+  assert.equal(await focused(), 'ct-th-lock', 'the focus goes back to the padlock');
+  // from the keyboard: Enter locks, Space unlocks
+  await p.keyboard.press('Enter');
+  assert.equal(await p.evaluate(() => window.demoThreads.session.get('q2').locked), true, 'Enter on the padlock locks');
+  assert.equal(await focused(), 'ct-th-unlock');
+  await p.keyboard.press(' ');
+  assert.equal(await p.evaluate(() => window.demoThreads.session.get('q2').locked), false, 'Space on the red padlock unlocks');
+  assert.equal(await p.evaluate(() => window.demoThreads.session.resolve('q2')), true);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+
+  const light = await page(1200, 900, { colorScheme: 'light' });
+  await light.p.locator(`${session} .ct-th`).last().locator('.ct-th-lock').click();
+  assert.equal(await light.p.locator(`${session} .ct-th-unlock`).evaluate((b) => getComputedStyle(b).color), 'rgb(207, 34, 46)', 'red on the light theme');
+  assert.deepEqual(light.errors, []);
+  await light.ctx.close();
+});
+
+test('lock from code: reply buttons wait for the unlock, fill ones do not; a resolved thread is not locked; without lock: true only the mark', async (t) => {
+  if (!browser) return t.skip(skip);
+  const { p, ctx, errors } = await page();
+  const out = await p.evaluate(async () => {
+    const { createThreads } = await import('/src/chat-thread.js');
+    const at = new Date().toISOString();
+    const make = (opts) => { const el = document.createElement('div'); document.body.prepend(el); return [el, createThreads(el, { mode: 'questions', newThreads: false, ...opts })]; };
+    const calls = [];
+    const sent = [];
+    const table = ['| Q | Answer |', '|---|---|', '| #1 | [OK](reply:OK) [Edit](fill:Change it) |'].join('\n');
+    const [el, box] = make({
+      threads: [{ id: 'q5', n: 5, at, tone: 'wait', messages: [{ id: 'm1', from: 'other', author: 'Session', text: table, pinned: true, at }] }],
+      lock: true, onLock: (id) => calls.push(`lock ${id}`), onUnlock: (id) => calls.push(`unlock ${id}`), onSend: (id, text) => { sent.push(text); },
+    });
+    box.open('q5');
+    const isLocked = () => el.querySelector('.ct-th').classList.contains('ct-th--locked');
+    const r = {};
+    el.querySelector('.ct-th-lock').click();
+    r.chip = el.querySelectorAll('.ct-reply:not(.ct-reply--off):not([data-fill])').length;
+    el.querySelector('.ct-reply:not([data-fill])').click();
+    r.whileLocked = sent.length;
+    el.querySelector('.ct-reply[data-fill]').click();
+    r.filled = el.querySelector('.ct-input').value;
+    el.querySelector('.ct-th-unlock').click();
+    el.querySelector('.ct-reply:not([data-fill])').click();
+    r.afterUnlock = [...sent];
+    r.calls = calls;
+    // lock(), unlock() and upsert from code: no callbacks, the same screen
+    r.api = [box.lock('q5'), isLocked(), box.resolve('q5'), (box.unlock('q5'), isLocked())];
+    box.upsert({ id: 'q5', locked: true });
+    r.upsert = [isLocked(), box.resolve('q5')];
+    box.upsert({ id: 'q5', locked: false });
+    r.resolved = [box.resolve('q5'), box.lock('q5'), box.get('q5').locked];
+    // a resolved thread with locked: true from the app's data shows Reopen; reopened, it is locked again
+    box.upsert({ id: 'q5', locked: true });
+    r.resolvedLocked = [isLocked(), el.querySelectorAll('.ct-th-reopen').length];
+    box.reopen('q5');
+    r.reopened = [isLocked(), el.querySelectorAll('button.ct-th-unlock').length];
+    r.callsAfterCode = calls.length;
+    box.destroy(); el.remove();
+
+    // onLock that undoes the lock (the server said no): the focus stays on the padlock that is there
+    let undo;
+    const [el3, box3] = make({ threads: [{ id: 'q7', n: 7, at, tone: 'wait', messages: [] }], lock: true, onLock: (id) => undo(id) });
+    undo = (id) => box3.unlock(id);
+    el3.querySelector('.ct-th-lock').focus();
+    el3.querySelector('.ct-th-lock').click();
+    r.undone = [box3.get('q7').locked, document.activeElement === el3.querySelector('.ct-th-lock')];
+    box3.destroy(); el3.remove();
+
+    // without lock: true, a locked thread only shows the mark, which neither unlocks nor opens it
+    const [el2, box2] = make({ threads: [{ id: 'q6', n: 6, at, tone: 'wait', locked: true, messages: [] }] });
+    const mark = el2.querySelector('.ct-th-unlock--off');
+    const expanded = el2.querySelector('.ct-th-toggle').getAttribute('aria-expanded');
+    mark.click();
+    r.off = {
+      resolve: el2.querySelectorAll('.ct-th-resolve').length, button: el2.querySelectorAll('button.ct-th-unlock').length,
+      role: mark.getAttribute('role'), label: mark.getAttribute('aria-label'),
+      toggled: el2.querySelector('.ct-th-toggle').getAttribute('aria-expanded') !== expanded, locked: box2.get('q6').locked, resolves: box2.resolve('q6'),
+    };
+    box2.destroy(); el2.remove();
+    return r;
+  });
+  assert.equal(out.chip, 1, 'the reply button is there');
+  assert.equal(out.whileLocked, 0, "a locked thread's reply button sends nothing");
+  assert.equal(out.filled.trimEnd(), 'Change it', 'a fill button still fills the box: the thread takes messages');
+  assert.deepEqual(out.afterUnlock, ['OK'], 'unlocked, the same button sends');
+  assert.deepEqual(out.calls, ['lock q5', 'unlock q5']);
+  assert.deepEqual(out.api, [true, true, false, false]);
+  assert.deepEqual(out.upsert, [true, false], 'locked: true in upsert locks it');
+  assert.deepEqual(out.resolved, [true, false, false], 'a resolved thread is not locked');
+  assert.deepEqual(out.resolvedLocked, [false, 1], 'resolved, the lock does not show: Reopen does');
+  assert.deepEqual(out.reopened, [true, 1], 'reopened, it is locked again');
+  assert.equal(out.callsAfterCode, 2, 'lock() and unlock() from code call no callback');
+  assert.deepEqual(out.undone, [false, true]);
+  assert.deepEqual(out.off, { resolve: 0, button: 0, role: 'img', label: 'Locked', toggled: false, locked: true, resolves: false }, 'without lock: true, a locked thread only shows the padlock');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

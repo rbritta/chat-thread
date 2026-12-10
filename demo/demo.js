@@ -120,7 +120,7 @@ function threads(name, list, options) {
 }
 window.demoThreads = {
   team: threads('team', threadsOf('threadsTeam'), { people: [{ name: 'You' }, { name: 'Ana' }], chat: { author: 'Ana', colorAuthors: true, strings: { placeholder: 'Message' } } }),
-  session: threads('session', threadsOf('threadsSession'), { mode: 'questions', resize: true, chat: { author: 'Session 2', attach: ['camera', 'image', 'file'] } }),
+  session: threads('session', threadsOf('threadsSession'), { mode: 'questions', resize: true, lock: true, chat: { author: 'Session 2', attach: ['camera', 'image', 'file'] } }),
 };
 
 // The theme switch at the top is theme.js: the threads with theme 'auto' follow it with CSS only.
