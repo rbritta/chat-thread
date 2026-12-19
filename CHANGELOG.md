@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Changed
+
+- The browser test runs on `playwright-core` 1.66.0.
+
 ## [0.14.0] - 2026-12-09
 
 ### Added
