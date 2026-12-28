@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- The tarball of a release carries a signed build provenance attestation: `gh attestation verify chat-thread-X.Y.Z.tgz --repo rbritta/chat-thread` shows the commit and the workflow that built it. The release workflow tests and packs in a job with read access only, and signs and publishes in a second one that runs no code from the repository.
+
 ### Changed
 
 - The browser test runs on `playwright-core` 1.66.0.
